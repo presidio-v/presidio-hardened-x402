@@ -402,6 +402,8 @@ class HardenedX402Client:
         # Pay where the 402 came from: after a (same-origin, checked above)
         # redirect that is the final URL, and the paid retry follows no redirect.
         paid_url = resp.request.url if resp.history else url
+        if resp.history:
+            kwargs.pop("params", None)  # already part of the final URL
 
         offer = self._binding.payment_offer(resp.status_code, resp.headers)  # type: ignore[arg-type]
         if not offer:

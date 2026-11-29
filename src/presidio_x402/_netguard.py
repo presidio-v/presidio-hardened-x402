@@ -142,7 +142,8 @@ class GuardedTransport(httpx.AsyncBaseTransport):
     Connections are not kept alive: after the rewrite the connection pool is
     keyed by IP, so a pooled TLS connection opened for one hostname would carry
     a later request for another hostname at the same IP without checking that
-    name's certificate.
+    name's certificate. A caller-supplied *inner* transport must keep the same
+    property (no keep-alive, or one transport per hostname).
     """
 
     def __init__(self, inner: httpx.AsyncBaseTransport | None = None) -> None:

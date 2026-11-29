@@ -97,7 +97,10 @@ def _require_guard(httpx_client: Any, origins: frozenset[str] | None) -> None:
     """
     if origins is not None:
         return
-    if not isinstance(getattr(httpx_client, "_transport", None), GuardedTransport):
+    transports = [getattr(httpx_client, "_transport", None)]
+    # httpx routes through mounts (including an explicit proxy=) before _transport.
+    transports += [t for t in getattr(httpx_client, "_mounts", {}).values() if t is not None]
+    if not all(isinstance(t, GuardedTransport) for t in transports):
         raise ValueError(
             "a caller-supplied client needs allowed_origins=, or an httpx client whose "
             "transport is presidio_x402._netguard.GuardedTransport"

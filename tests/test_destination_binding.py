@@ -286,6 +286,15 @@ def test_caller_client_without_allowlist_needs_the_guarded_transport(which: str)
         AdapterCore(_signer([]), client_options={"policy": CAP, "httpx_client": guarded})
 
 
+def test_caller_client_with_unguarded_mount_is_refused() -> None:
+    """Re-review of #173: httpx routes through mounts before _transport."""
+    mixed = httpx.AsyncClient(
+        transport=GuardedTransport(), mounts={"https://": httpx.AsyncHTTPTransport()}
+    )
+    with pytest.raises(ValueError, match="GuardedTransport"):
+        AdapterCore(_signer([]), client_options={"policy": CAP, "httpx_client": mixed})
+
+
 @pytest.mark.parametrize("methods", [[], "GET"])
 def test_allowed_methods_must_be_a_non_empty_iterable(methods) -> None:
     with pytest.raises((ValueError, TypeError)):
