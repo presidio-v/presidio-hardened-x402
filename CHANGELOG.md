@@ -16,11 +16,16 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   checked address, with redirects and environment proxies off. `allowed_methods=` defaults to
   `GET` and `POST`. Every `HardenedX402Client` option is now forwarded (`trusted_wallets`,
   `wallet_pinning`, `mpa_engine`, `capability_enforcer`, `decision_ref_emitter`,
-  `httpx_client`, ...), or a prebuilt `client=` is used as is. Errors never echo the URL.
+  `httpx_client`, ...), or a prebuilt `client=` is used as is. A caller-supplied client without
+  `allowed_origins` must use `presidio_x402._netguard.GuardedTransport`. The guarded transport
+  keeps no connections alive (a pool keyed by IP would let one hostname's TLS connection carry
+  another's request) and resolves the IDNA host the `Host` header carries. Errors never echo
+  the URL.
 - **MPA webhook SSRF guard covers embedded IPv4 and more non-public ranges** (2026-11-01 low
-  #9). IPv4-mapped, IPv4-compatible, NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`) and 6to4
+  #9). IPv4-mapped, IPv4-compatible, well-known NAT64 (`64:ff9b::/96`) and 6to4
   addresses are judged by the embedded IPv4 address; multicast, reserved, site-local,
-  benchmarking (`198.18.0.0/15`) and Teredo ranges are refused, and zone indexes are stripped.
+  benchmarking (`198.18.0.0/15`), Teredo and local-use NAT64 (`64:ff9b:1::/48`) ranges are
+  refused, and zone indexes are stripped.
   The predicate (`presidio_x402._netguard`) no longer relies on `is_global`, which reports
   several of these as global.
 - **Relative URLs on a `base_url` client no longer skip the per-origin controls** (2026-11-29
@@ -29,7 +34,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `trusted_wallets` or the wallet pin.
 - **No payment after a redirect to another origin.** With a redirect-following `httpx_client`,
   a 402 reached through a cross-origin redirect is refused (`PAYMENT_ERROR`) instead of being
-  signed.
+  signed, and the paid retry never follows a redirect, so the payment header cannot travel to
+  another origin; it goes to the URL that answered 402.
 
 ### Changed
 

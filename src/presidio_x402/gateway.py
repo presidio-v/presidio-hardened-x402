@@ -399,6 +399,9 @@ class HardenedX402Client:
             return resp
 
         self._refuse_cross_origin_redirect(resp, requested_url)
+        # Pay where the 402 came from: after a (same-origin, checked above)
+        # redirect that is the final URL, and the paid retry follows no redirect.
+        paid_url = resp.request.url if resp.history else url
 
         offer = self._binding.payment_offer(resp.status_code, resp.headers)  # type: ignore[arg-type]
         if not offer:
@@ -482,7 +485,11 @@ class HardenedX402Client:
         headers = dict(kwargs.pop("headers", {}) or {})
         headers.update(self._binding.token_headers(payment_response.token))
         kwargs["headers"] = headers
-        resp = await self._httpx.request(method, url, **kwargs)
+        # Never follow a redirect with the payment header attached: httpx strips
+        # only Authorization on a cross-origin hop, so the token would travel to
+        # wherever the paid server points. A redirect response is returned as is.
+        kwargs["follow_redirects"] = False
+        resp = await self._httpx.request(method, paid_url, **kwargs)
 
         # Observational only, strictly after the paid response: capture the
         # settlement echo and correlate it with this payment's decision-ref.

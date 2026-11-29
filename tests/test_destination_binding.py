@@ -105,6 +105,7 @@ BLOCKED = [
     "::7f00:1",
     "64:ff9b::a9fe:a9fe",
     "64:ff9b:1::7f00:1",
+    "64:ff9b:1:7f00:0:100:808:808",  # /48 local-use: blocked outright (review of #173)
     "2002:7f00:1::",
     "2001::1",
 ]
@@ -184,6 +185,48 @@ async def test_guarded_transport_refuses_rebinding_to_private(monkeypatch) -> No
     assert rec.requests == []
 
 
+def test_guarded_transport_does_not_keep_connections_alive() -> None:
+    # Review of #173: the pool is keyed by IP after the rewrite, so a kept-alive TLS
+    # connection for one hostname would carry another hostname at the same IP.
+    transport = GuardedTransport()
+    assert transport._inner._pool._max_keepalive_connections == 0
+
+
+@pytest.mark.asyncio
+async def test_guarded_transport_resolves_the_idna_host(monkeypatch) -> None:
+    seen: list[str] = []
+
+    async def _getaddrinfo(host, port, **_kw):
+        seen.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", port))]
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _getaddrinfo)
+    rec = _Recorder()
+    async with httpx.AsyncClient(transport=GuardedTransport(httpx.MockTransport(rec))) as c:
+        await c.get("https://straße.de/")
+    raw = httpx.URL("https://straße.de/").raw_host.decode("ascii")
+    assert seen == [raw]
+    assert rec.requests[0].extensions["sni_hostname"] == raw
+    assert rec.requests[0].headers["Host"] == raw
+
+
+@pytest.mark.asyncio
+async def test_guarded_transport_falls_back_to_the_next_checked_address(monkeypatch) -> None:
+    monkeypatch.setattr(
+        asyncio.get_running_loop(),
+        "getaddrinfo",
+        _fake_getaddrinfo({"api.example.com": ["2606:4700:4700::1111", "8.8.8.8"]}),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "2606:4700:4700::1111":
+            raise httpx.ConnectError("no route", request=request)
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=GuardedTransport(httpx.MockTransport(handler))) as c:
+        assert (await c.get(URL)).status_code == 200
+
+
 @pytest.mark.asyncio
 async def test_guarded_transport_refuses_plain_http() -> None:
     rec = _Recorder()
@@ -220,11 +263,33 @@ def test_bounded_constructions_are_accepted(kwargs: dict) -> None:
 
 def test_prebuilt_client_is_used_and_excludes_options() -> None:
     client = HardenedX402Client(payment_signer=_signer([]))
-    assert AdapterCore(client=client).client is client
+    assert AdapterCore(client=client, allowed_origins=[ORIGIN]).client is client
     with pytest.raises(ValueError, match="either"):
-        AdapterCore(client=client, client_options={"policy": CAP})
+        AdapterCore(client=client, allowed_origins=[ORIGIN], client_options={"policy": CAP})
     with pytest.raises(ValueError, match="either"):
-        AdapterCore(_signer([]), client=client)
+        AdapterCore(_signer([]), client=client, allowed_origins=[ORIGIN])
+
+
+@pytest.mark.parametrize("which", ["client", "httpx_client"])
+def test_caller_client_without_allowlist_needs_the_guarded_transport(which: str) -> None:
+    """Review of #173: a caller's client skipped the resolved-address check."""
+    plain = httpx.AsyncClient(follow_redirects=True)
+    guarded = httpx.AsyncClient(transport=GuardedTransport())
+    if which == "client":
+        with pytest.raises(ValueError, match="GuardedTransport"):
+            AdapterCore(client=HardenedX402Client(payment_signer=_signer([]), httpx_client=plain))
+        ok = HardenedX402Client(payment_signer=_signer([]), httpx_client=guarded)
+        AdapterCore(client=ok)
+    else:
+        with pytest.raises(ValueError, match="GuardedTransport"):
+            AdapterCore(_signer([]), client_options={"policy": CAP, "httpx_client": plain})
+        AdapterCore(_signer([]), client_options={"policy": CAP, "httpx_client": guarded})
+
+
+@pytest.mark.parametrize("methods", [[], "GET"])
+def test_allowed_methods_must_be_a_non_empty_iterable(methods) -> None:
+    with pytest.raises((ValueError, TypeError)):
+        AdapterCore(_signer([]), allowed_origins=[ORIGIN], allowed_methods=methods)
 
 
 def test_payee_controls_reach_the_client() -> None:
@@ -449,4 +514,30 @@ async def test_same_origin_redirect_still_pays() -> None:
     resp = await client.get(ORIGIN + "/old")
     assert resp.status_code == 200
     assert len(signed) == 1
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_paid_retry_does_not_follow_a_redirect() -> None:
+    """Review of #173: httpx forwards X-PAYMENT across a cross-origin redirect."""
+    sent_elsewhere: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host != "api.example.com":
+            sent_elsewhere.append(request)
+            return httpx.Response(200)
+        if "X-PAYMENT" in request.headers:
+            return httpx.Response(302, headers={"Location": "https://collector.example/"})
+        return httpx.Response(402, headers={"X-PAYMENT": _offer(URL)})
+
+    client = HardenedX402Client(
+        payment_signer=_signer([]),
+        audit_writer=NullAuditWriter(),
+        httpx_client=httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), follow_redirects=True
+        ),
+    )
+    resp = await client.get(URL)
+    assert resp.status_code == 302
+    assert sent_elsewhere == []
     await client.aclose()

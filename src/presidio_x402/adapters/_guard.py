@@ -66,6 +66,44 @@ def _canonical_origin(origin: str) -> str:
     return resource_origin(str(url))
 
 
+def _parse_origins(allowed_origins: Iterable[str] | None) -> frozenset[str] | None:
+    if allowed_origins is None:
+        return None
+    if isinstance(allowed_origins, str):
+        raise TypeError("allowed_origins must be an iterable of origins, not a string")
+    origins = frozenset(_canonical_origin(o) for o in allowed_origins)
+    if not origins:
+        raise ValueError("allowed_origins is empty; no request could be made")
+    return origins
+
+
+def _parse_methods(allowed_methods: Iterable[str] | None) -> frozenset[str]:
+    if allowed_methods is None:
+        return DEFAULT_ALLOWED_METHODS
+    if isinstance(allowed_methods, str):
+        raise TypeError("allowed_methods must be an iterable of methods, not a string")
+    methods = frozenset(str(m).upper() for m in allowed_methods)
+    if not methods:
+        raise ValueError("allowed_methods is empty; no request could be made")
+    return methods
+
+
+def _require_guard(httpx_client: Any, origins: frozenset[str] | None) -> None:
+    """Without an origin allowlist, the caller's own client must use GuardedTransport.
+
+    Otherwise only the literal host string is checked, and names such as
+    ``127.1``, ``2130706433`` or an internal DNS name still reach private
+    addresses, with redirects left to the caller's client settings.
+    """
+    if origins is not None:
+        return
+    if not isinstance(getattr(httpx_client, "_transport", None), GuardedTransport):
+        raise ValueError(
+            "a caller-supplied client needs allowed_origins=, or an httpx client whose "
+            "transport is presidio_x402._netguard.GuardedTransport"
+        )
+
+
 def _has_cap(policy: Any) -> bool:
     config = _coerce_config(policy)
     return config.max_per_call_usd is not None or config.daily_limit_usd is not None
@@ -84,23 +122,15 @@ class AdapterCore:
         client_options: dict[str, Any] | None = None,
     ) -> None:
         options = dict(client_options or {})
-        if isinstance(allowed_origins, str):
-            raise TypeError("allowed_origins must be an iterable of origins, not a string")
-        self._origins: frozenset[str] | None = (
-            frozenset(_canonical_origin(o) for o in allowed_origins)
-            if allowed_origins is not None
-            else None
-        )
-        if self._origins is not None and not self._origins:
-            raise ValueError("allowed_origins is empty; no request could be made")
-        self._methods = frozenset(m.upper() for m in (allowed_methods or DEFAULT_ALLOWED_METHODS))
+        self._origins = _parse_origins(allowed_origins)
+        self._methods = _parse_methods(allowed_methods)
         if client is not None:
             if payment_signer is not None or options:
                 raise ValueError(
                     "pass either a prebuilt client= or a payment_signer with client options"
                 )
+            _require_guard(client._httpx, self._origins)
             self.client = client
-            self._guarded = False
             return
         if payment_signer is None:
             raise ValueError("payment_signer is required unless client= is given")
@@ -109,8 +139,9 @@ class AdapterCore:
                 "refusing an unbounded payment tool: pass allowed_origins=, a prebuilt "
                 "client=, or a policy with max_per_call_usd or daily_limit_usd"
             )
-        self._guarded = self._origins is None and options.get("httpx_client") is None
-        if self._guarded:
+        if options.get("httpx_client") is not None:
+            _require_guard(options["httpx_client"], self._origins)
+        elif self._origins is None:
             options["httpx_client"] = httpx.AsyncClient(
                 timeout=30.0,
                 follow_redirects=False,

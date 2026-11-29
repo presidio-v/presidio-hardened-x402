@@ -6,8 +6,10 @@ Shared by the MPA webhook SSRF defence and the LLM tool adapters. Two rules
 make it different from ``ipaddress.ip_address(x).is_global``:
 
 - IPv6 forms that embed an IPv4 address (IPv4-mapped ``::ffff:a.b.c.d``,
-  IPv4-compatible ``::a.b.c.d``, NAT64 ``64:ff9b::/96`` and ``64:ff9b:1::/48``,
-  6to4 ``2002::/16``) are judged by the embedded IPv4 address. Python's own
+  IPv4-compatible ``::a.b.c.d``, well-known NAT64 ``64:ff9b::/96``, 6to4
+  ``2002::/16``) are judged by the embedded IPv4 address. The local-use NAT64
+  prefix ``64:ff9b:1::/48`` is blocked outright: RFC 6052 places the IPv4 bits
+  of a /48 prefix around the u-octet, and a local translator has no public role. Python's own
   handling of mapped addresses differs between 3.11/3.12 and 3.13.
 - ``is_global`` is not used: it reports multicast (``224.0.0.1``), site-local
   (``fec0::1``) and NAT64 prefixes as global. The predicates below are explicit.
@@ -43,9 +45,10 @@ _EXTRA_BLOCKED: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
     ipaddress.ip_network("fc00::/7"),  # unique local
     ipaddress.ip_network("fec0::/10"),  # site-local (deprecated)
     ipaddress.ip_network("2001::/32"),  # Teredo
+    ipaddress.ip_network("64:ff9b:1::/48"),  # local-use NAT64 (RFC 8215)
 )
 
-_NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
 
 
@@ -58,7 +61,7 @@ def _embedded_ipv4(addr: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
         return addr.ipv4_mapped
     if addr.sixtofour is not None:
         return addr.sixtofour
-    if any(addr in net for net in _NAT64):
+    if addr in _NAT64:
         return ipaddress.IPv4Address(int(addr) & 0xFFFFFFFF)
     if addr in _IPV4_COMPATIBLE and int(addr) > 1:
         return ipaddress.IPv4Address(int(addr) & 0xFFFFFFFF)
@@ -132,23 +135,45 @@ class GuardedTransport(httpx.AsyncBaseTransport):
     """An httpx transport that only connects to checked public addresses.
 
     Each request's host is resolved once, every address is checked, and the
-    connection goes to the first checked address. TLS still verifies the
+    connection goes to a checked address (tried in order). TLS still verifies the
     certificate against the original hostname (``sni_hostname``), and the
     ``Host`` header keeps the name. Only ``https`` is accepted.
+
+    Connections are not kept alive: after the rewrite the connection pool is
+    keyed by IP, so a pooled TLS connection opened for one hostname would carry
+    a later request for another hostname at the same IP without checking that
+    name's certificate.
     """
 
     def __init__(self, inner: httpx.AsyncBaseTransport | None = None) -> None:
-        self._inner = inner or httpx.AsyncHTTPTransport()
+        self._inner = inner or httpx.AsyncHTTPTransport(
+            limits=httpx.Limits(max_keepalive_connections=0)
+        )
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if request.url.scheme != "https":
             raise BlockedDestinationError("only https destinations are allowed")
-        host = request.url.host
+        # The ASCII (IDNA) host is what the Host header carries; resolve and verify
+        # that same name, not a re-encoding of the Unicode form.
+        host = request.url.raw_host.decode("ascii")
         addresses = await resolve_checked(host, request.url.port or 443)
-        if addresses[0] != host:
-            request.url = request.url.copy_with(host=addresses[0])
-            request.extensions = {**request.extensions, "sni_hostname": host}
-        return await self._inner.handle_async_request(request)
+        if addresses == (host,):
+            return await self._inner.handle_async_request(request)
+        last_error: httpx.ConnectError | None = None
+        for address in addresses:
+            pinned = httpx.Request(
+                request.method,
+                request.url.copy_with(host=address),
+                headers=request.headers,
+                stream=request.stream,
+                extensions={**request.extensions, "sni_hostname": host},
+            )
+            try:
+                return await self._inner.handle_async_request(pinned)
+            except httpx.ConnectError as exc:
+                last_error = exc
+        assert last_error is not None  # noqa: S101 - addresses is never empty
+        raise last_error
 
     async def aclose(self) -> None:
         await self._inner.aclose()
