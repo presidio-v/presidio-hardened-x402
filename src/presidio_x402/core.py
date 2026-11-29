@@ -668,6 +668,7 @@ class ScreeningPipeline:
             currency=details.currency,
             deadline_seconds=details.deadline_seconds,
             network=details.network,
+            asset=details.asset,
         )
         with security_control_span(
             "replay",
