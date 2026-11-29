@@ -584,6 +584,7 @@ class MPAEngine:
                 currency=details.currency,
                 deadline_seconds=details.deadline_seconds,
                 network=details.network,
+                asset=details.asset,
             )[:16]
             request_data = ApprovalRequest(
                 request_id=request_id,

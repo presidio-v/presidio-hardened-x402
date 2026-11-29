@@ -24,9 +24,26 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   as a per-request ceiling (`max_amount_usd`), checked against the offer before signing
   (`PolicyViolationError`, reason `"request_cap"`), and the receipt and ledger record the
   amount actually signed. Found by the 2026-11-01 security audit (medium).
+- **Malformed offer fields fail closed.** A `requiredDeadlineSeconds` of `"soon"`, `null`,
+  a list, a float or `1e308` raised a raw `ValueError`/`TypeError`/`OverflowError` outside the
+  sanitised error path, and a non-string `payTo`, `network` or `resource` failed later with
+  an `AttributeError`. Every offer field is now type-checked in the parser and fails as
+  `X402PaymentError` without echoing the value. The deadline must be an integer (or a string
+  of ASCII digits) from 1 to 86,400 seconds; a JSON-number `maxAmountRequired` is still
+  accepted, but `NaN`/`Infinity` are refused. Reported by a third party, 2026-11-20 (low).
+- **The token contract is checked before an offer is priced as USDC.** The offer's `asset`
+  (the token the payer signs for) was never read, and a missing `currency` became `"USDC"`,
+  so a non-dollar token could be priced against USD limits. `asset` is now parsed into
+  `PaymentDetails.asset` and added to the replay fingerprint. With no `currency`, a known
+  Circle USDC contract on the offer's own network reads as USDC, and any other `asset` is
+  refused. A `currency` that contradicts a known USDC contract is refused too. An offer with
+  neither field still reads as USDC, now with a warning. Fingerprints of offers without an
+  `asset` are unchanged. Reported by a third party, 2026-11-20 (low to medium).
 
 ### Added
 
+- `PaymentDetails.asset` and `compute_fingerprint(asset=...)`; `USDC_CONTRACTS` in
+  `presidio_x402.bindings.x402` (Base, Base Sepolia, Ethereum, Sepolia, Polygon, Avalanche).
 - `max_amount_usd=` on `HardenedX402Client` requests: a per-request ceiling on the signed
   amount. The amount actually paid is exposed as `response.extensions["presidio_x402_paid_usd"]`.
 

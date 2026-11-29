@@ -66,8 +66,35 @@ _CAIP2_BY_NETWORK = {
     "iotex": "eip155:4689",
 }
 
+#: Circle's native USDC contract per CAIP-2 chain (lower-case). Used only to
+#: resolve an offer that names an ``asset`` but no ``currency``: a known USDC
+#: contract on the offer's own network reads as USDC, anything else is refused
+#: rather than priced as a dollar stablecoin. Deliberately small; an operator
+#: whose server uses another token sets ``currency`` explicitly.
+USDC_CONTRACTS = {
+    "eip155:8453": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",  # Base
+    "eip155:84532": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",  # Base Sepolia
+    "eip155:1": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",  # Ethereum
+    "eip155:11155111": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",  # Sepolia
+    "eip155:137": "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359",  # Polygon
+    "eip155:43114": "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",  # Avalanche
+}
+
 # Supported x402 scheme (since v0.1.0).
 SUPPORTED_SCHEME = "exact"
+
+#: Bounds on ``requiredDeadlineSeconds``. The value comes from the server and
+#: only reaches the replay fingerprint, but a non-integer must fail through the
+#: sanitised error path instead of raising a raw ``ValueError``/``TypeError``/
+#: ``OverflowError``, and an absurd value is refused rather than carried.
+DEADLINE_MIN_SECONDS = 1
+DEADLINE_MAX_SECONDS = 86_400
+DEFAULT_DEADLINE_SECONDS = 300
+
+#: Max length of string fields taken from an offer (an EVM address is 42
+#: characters, a Solana one 44; a URL is capped generously).
+_MAX_FIELD_CHARS = {"resource": 8_192, "description": 8_192, "reason": 8_192}
+_DEFAULT_MAX_FIELD_CHARS = 256
 
 # Max byte length of the raw X-PAYMENT header before JSON parsing. A malicious
 # 402 server could otherwise force the client to allocate arbitrary memory in
@@ -90,10 +117,16 @@ def parse_402_header(header_value: str) -> PaymentDetails:
             "description": "...",
             "mimeType": "application/json",
             "payTo": "0x...",
+            "asset": "0x...",
             "requiredDeadlineSeconds": 300,
             "extra": {}
           }]
         }
+
+    ``currency`` (a ticker) is optional. Without it, ``asset`` must be a known USDC
+    contract on ``network`` (:data:`USDC_CONTRACTS`); an offer with neither reads as
+    USDC with a warning. Every field is type-checked, and a malformed value raises
+    :class:`X402PaymentError` without echoing it.
     """
     if len(header_value.encode("utf-8")) > PAYMENT_HEADER_MAX_BYTES:
         raise X402PaymentError(
@@ -137,20 +170,131 @@ def parse_402_header(header_value: str) -> PaymentDetails:
             f"client supports: [{SUPPORTED_SCHEME!r}]"
         )
 
-    try:
-        return PaymentDetails(
-            resource_url=chosen["resource"],
-            pay_to=chosen["payTo"],
-            amount=chosen["maxAmountRequired"],
-            currency=chosen.get("currency", "USDC"),
-            network=chosen["network"],
-            deadline_seconds=int(chosen.get("requiredDeadlineSeconds", 300)),
-            description=chosen.get("description", ""),
-            reason=chosen.get("reason", ""),
-            extra=chosen.get("extra", {}),
+    # Every field is type-checked here: a value of the wrong JSON type would
+    # otherwise raise a raw AttributeError/TypeError later (pay_to.lower(),
+    # Decimal(amount)) outside the sanitised audit path. Error messages name the
+    # field, never its value (it may carry wallet/PII fragments).
+    extra = chosen.get("extra", {})
+    if not isinstance(extra, dict):
+        raise X402PaymentError("Invalid 'extra' in X-PAYMENT entry: must be an object")
+    network = _required_str(chosen, "network")
+    asset = _optional_str(chosen, "asset").strip()
+    return PaymentDetails(
+        resource_url=_required_str(chosen, "resource"),
+        pay_to=_required_str(chosen, "payTo"),
+        amount=_amount(chosen),
+        currency=_resolve_currency(_optional_str(chosen, "currency").strip(), asset, network),
+        network=network,
+        deadline_seconds=_deadline_seconds(chosen),
+        description=_optional_str(chosen, "description"),
+        reason=_optional_str(chosen, "reason"),
+        extra=extra,
+        asset=asset,
+    )
+
+
+def _resolve_currency(currency: str, asset: str, network: str) -> str:
+    """The ticker the policy prices, checked against the token contract.
+
+    - stated currency, no or unknown asset: the stated currency (the asset is
+      still fingerprinted);
+    - stated currency contradicting a known USDC contract: refused;
+    - no currency, known USDC contract on this network: ``"USDC"``;
+    - no currency, any other asset: refused, never priced as a dollar token;
+    - no currency, no asset: ``"USDC"`` as before, with a warning.
+    """
+    chain = caip2_for_network(network)
+    known_usdc = bool(asset) and chain is not None and USDC_CONTRACTS.get(chain) == asset.lower()
+    if currency:
+        if known_usdc and currency.upper() != "USDC":
+            raise X402PaymentError(
+                "X-PAYMENT entry 'currency' contradicts its 'asset' (a USDC contract)"
+            )
+        return currency
+    if known_usdc:
+        return "USDC"
+    if asset:
+        raise X402PaymentError(
+            "X-PAYMENT entry names an 'asset' that is not a known USDC contract on its "
+            "network and states no 'currency'; refusing to price it as USDC"
         )
-    except KeyError:
-        raise X402PaymentError("Missing required field in X-PAYMENT entry") from None
+    logger.warning(
+        "X-PAYMENT entry states neither 'currency' nor 'asset'; assuming USDC. "
+        "Servers should send 'asset' (x402 v1) or 'currency'."
+    )
+    return "USDC"
+
+
+def _field_limit(name: str) -> int:
+    return _MAX_FIELD_CHARS.get(name, _DEFAULT_MAX_FIELD_CHARS)
+
+
+def _required_str(entry: dict, name: str) -> str:
+    """A non-empty string field, or a sanitised :class:`X402PaymentError`."""
+    if name not in entry:
+        raise X402PaymentError("Missing required field in X-PAYMENT entry")
+    value = entry[name]
+    if not isinstance(value, str) or not value.strip():
+        raise X402PaymentError(f"Invalid '{name}' in X-PAYMENT entry: must be a non-empty string")
+    if len(value) > _field_limit(name):
+        raise X402PaymentError(f"Invalid '{name}' in X-PAYMENT entry: too long")
+    return value
+
+
+def _optional_str(entry: dict, name: str) -> str:
+    """An optional string field (``""`` when absent or JSON ``null``)."""
+    value = entry.get(name)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise X402PaymentError(f"Invalid '{name}' in X-PAYMENT entry: must be a string")
+    if len(value) > _field_limit(name):
+        raise X402PaymentError(f"Invalid '{name}' in X-PAYMENT entry: too long")
+    return value
+
+
+def _amount(entry: dict) -> str:
+    """``maxAmountRequired`` as a decimal string.
+
+    The spec sends a string. A JSON number is still accepted, as before, and
+    turned into its shortest decimal form (``repr``) so ``0.1`` stays ``"0.1"``;
+    booleans and non-finite numbers are refused here, other types fail as a
+    non-string.
+    """
+    raw = entry.get("maxAmountRequired")
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        if raw != raw or raw in (float("inf"), float("-inf")):
+            raise X402PaymentError("Invalid 'maxAmountRequired' in X-PAYMENT entry: not finite")
+        return repr(raw)
+    return _required_str(entry, "maxAmountRequired")
+
+
+def _deadline_seconds(entry: dict) -> int:
+    """``requiredDeadlineSeconds`` as a bounded int, or a sanitised error.
+
+    Accepts a JSON integer or a string of ASCII digits (``int("300")`` was
+    accepted before, so existing servers keep working). Refuses booleans,
+    floats (no silent truncation of 300.9), ``null``, lists, objects, signs,
+    whitespace and values outside [``DEADLINE_MIN_SECONDS``,
+    ``DEADLINE_MAX_SECONDS``].
+    """
+    if "requiredDeadlineSeconds" not in entry:
+        return DEFAULT_DEADLINE_SECONDS
+    raw = entry["requiredDeadlineSeconds"]
+    if isinstance(raw, bool):
+        value = None
+    elif isinstance(raw, int):
+        value = raw
+    elif isinstance(raw, str) and raw.isascii() and raw.isdigit() and len(raw) <= 6:
+        value = int(raw)
+    else:
+        value = None
+    if value is None or not DEADLINE_MIN_SECONDS <= value <= DEADLINE_MAX_SECONDS:
+        raise X402PaymentError(
+            "Invalid 'requiredDeadlineSeconds' in X-PAYMENT entry: must be an integer "
+            f"between {DEADLINE_MIN_SECONDS} and {DEADLINE_MAX_SECONDS}"
+        )
+    return value
 
 
 def caip2_for_network(network: str) -> str | None:

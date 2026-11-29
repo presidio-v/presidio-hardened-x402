@@ -43,6 +43,14 @@ class PaymentDetails:
     extra: dict[str, Any] = field(default_factory=dict)
     """Arbitrary extra metadata from the 402 response."""
 
+    asset: str = ""
+    """Token contract the offer asks to be paid in (x402 ``asset``), or ``""``.
+
+    The ticker in :attr:`currency` is what the policy prices; ``asset`` is what
+    the payer would actually sign for. It is part of the replay fingerprint, so
+    the same tuple in a different token is a different payment.
+    """
+
 
 @dataclass
 class PaymentResponse:

@@ -123,6 +123,7 @@ def compute_fingerprint(
     currency: str,
     deadline_seconds: int,
     network: str = "",
+    asset: str = "",
 ) -> str:
     """Compute a canonical HMAC-SHA256 fingerprint of the payment key fields.
 
@@ -146,6 +147,10 @@ def compute_fingerprint(
     network:
         Blockchain network identifier. Included so identical payment tuples on
         different rails/chains do not collide.
+    asset:
+        Token contract (x402 ``asset``). Included so the same tuple in a
+        different token does not collide. Appended only when present, so
+        fingerprints of offers without an ``asset`` are unchanged.
     """
     # Canonicalise case-insensitive fields before serialisation. EVM addresses
     # are case-insensitive (EIP-55 checksum is optional); a server that returns
@@ -154,15 +159,19 @@ def compute_fingerprint(
     # network names are likewise normalised to prevent representation-level
     # bypasses, and decimal amounts are canonicalised so "1.0" and "1.00" are
     # treated as the same logical payment.
+    fields: list[str | int] = [
+        resource_url,
+        pay_to.lower(),
+        _canonical_amount(amount),
+        currency.upper(),
+        int(deadline_seconds),
+        network.lower(),
+    ]
+    if asset:
+        # EVM contract addresses are case-insensitive, like pay_to.
+        fields.append(asset.lower())
     canonical = json.dumps(
-        [
-            resource_url,
-            pay_to.lower(),
-            _canonical_amount(amount),
-            currency.upper(),
-            int(deadline_seconds),
-            network.lower(),
-        ],
+        fields,
         separators=(",", ":"),
         ensure_ascii=False,
     ).encode("utf-8")
