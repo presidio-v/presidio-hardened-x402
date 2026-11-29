@@ -284,6 +284,7 @@ class HardenedX402Client:
         capability_enforcer: CapabilityEnforcer | None = None,
         settlement_writer: SettlementWriter | None = None,
         gate_parents: GateParents | None = None,
+        require_decision_ref: bool = False,
     ) -> None:
         if remote_screening and screening_client is None:
             raise ValueError("remote_screening=True requires a screening_client instance")
@@ -351,6 +352,7 @@ class HardenedX402Client:
             capability_enforcer=capability_enforcer,
             agent_id=agent_id,
             gate_parents=gate_parents,
+            require_decision_ref=require_decision_ref,
         )
         logger.info("Presidio hardening applied — HardenedX402Client initialized")
 
@@ -397,6 +399,9 @@ class HardenedX402Client:
         # Per-request ceiling on the signed amount (not passed to httpx); used by
         # callers that authorise a specific spend, e.g. X402CapacityProvider.
         max_amount_usd: float | None = kwargs.pop("max_amount_usd", None)
+        # Called with the signed USD amount after PAYMENT_SIGNED is written and
+        # before the paid retry is sent (not passed to httpx).
+        on_payment_signed: Callable[[float], None] | None = kwargs.pop("on_payment_signed", None)
 
         # Key every control on the URL the client actually requests: a relative
         # path on a base_url client resolves here, so it cannot reach the
@@ -465,36 +470,18 @@ class HardenedX402Client:
             ),
         )
 
-        # Sign and retry
-        try:
-            payment_response = await self._invoke_signer(secure_details)
-        except Exception as exc:
-            # The spend + replay slot were committed before signing; a signer
-            # failure means no payment was made, so release them (F-03) —
-            # otherwise a hostile server inducing repeated signer failures could
-            # drain the accounting budget and block legitimate retries.
-            self._pipeline.rollback(
-                # The policy ledger was keyed on the canonical requested URL.
-                resource_url=canonical_request_url(requested_url),
-                amount_usd=amount_to_usd(secure_details.amount, secure_details.currency),
-                fingerprint=fingerprint,
-            )
-            safe_msg, _ = self._pii_filter.scan_and_redact(safe_exc_message(exc))
-            self._audit.emit(
-                "PAYMENT_ERROR",
-                resource_url=secure_details.resource_url,
-                amount_usd=amount_to_usd(secure_details.amount, secure_details.currency),
-                network=secure_details.network,
-                outcome="blocked",
-                error_message=safe_msg,
-            )
-            # Drop the cause (F-07, 2026-06-03): a wallet/signer SDK exception can
-            # carry key material, mnemonics, or raw payloads in its message and
-            # traceback. Preserving it on __cause__ would leak that into any
-            # caller that logs the exception chain — outside this library's
-            # sanitised audit path. The truncated+redacted message is already in
-            # the audit record above.
-            raise X402PaymentError("Payment signing failed") from None
+        paid_usd = amount_to_usd(secure_details.amount, secure_details.currency)
+        rollback_key = canonical_request_url(requested_url)
+        payment_response = await self._sign(secure_details, paid_usd, rollback_key, fingerprint)
+        self._record_signed(secure_details, paid_usd, rollback_key, fingerprint)
+        if on_payment_signed is not None:
+            # Tell the caller what was signed before the paid retry can fail, so
+            # a capacity broker charges its SLO caps for a payment that may have
+            # settled even if the response never arrives (2026-11-29 audit N4).
+            try:
+                on_payment_signed(paid_usd)
+            except Exception:
+                logger.exception("on_payment_signed callback failed (payment proceeds)")
 
         # Retry request with payment token (header channel per binding)
         headers = dict(kwargs.pop("headers", {}) or {})
@@ -504,24 +491,28 @@ class HardenedX402Client:
         # only Authorization on a cross-origin hop, so the token would travel to
         # wherever the paid server points. A redirect response is returned as is.
         kwargs["follow_redirects"] = False
-        resp = await self._httpx.request(method, paid_url, **kwargs)
+        resp = await self._send_paid(method, paid_url, kwargs, secure_details, paid_usd)
 
         # Observational only, strictly after the paid response: capture the
         # settlement echo and correlate it with this payment's decision-ref.
         if self._settlement_writer is not None:
             self._record_settlement(resp.headers, decision_refs[0] if decision_refs else None)
 
-        paid_usd = amount_to_usd(secure_details.amount, secure_details.currency)
         # Expose the amount actually signed, so a caller that authorised a spend
         # can record what was paid rather than what it allowed.
         resp.extensions["presidio_x402_paid_usd"] = paid_usd
-        self._audit.emit(
-            "PAYMENT_ALLOWED",
-            resource_url=secure_details.resource_url,
-            amount_usd=paid_usd,
-            network=secure_details.network,
-            outcome="allowed",
-        )
+        try:
+            self._audit.emit(
+                "PAYMENT_ALLOWED",
+                resource_url=secure_details.resource_url,
+                amount_usd=paid_usd,
+                network=secure_details.network,
+                outcome="allowed",
+            )
+        except Exception:
+            # PAYMENT_SIGNED is already on record; losing the paid response to a
+            # failing writer would hide a payment that was made.
+            logger.exception("PAYMENT_ALLOWED audit write failed after payment")
         if self._metrics:
             self._metrics.record_payment_allowed(paid_usd)
         return resp
@@ -541,6 +532,104 @@ class HardenedX402Client:
         if for_details is not None:
             return for_details(token, details)
         return self._binding.token_headers(token)
+
+    async def _sign(
+        self, details: PaymentDetails, paid_usd: float, rollback_key: str, fingerprint: str
+    ) -> PaymentResponse:
+        """Invoke the signer; on any failure, including cancellation, roll back once.
+
+        The spend and replay slot were committed before signing. A payment that was
+        not signed must release them (F-03), or a hostile server inducing signer
+        failures drains the budget. The rollback runs in ``finally`` so a
+        ``CancelledError`` while the signer is pending is covered too (2026-11-29
+        audit N6); cancellation is re-raised unchanged.
+        """
+        signed = False
+        try:
+            response = await self._invoke_signer(details)
+            signed = True
+            return response
+        except Exception as exc:
+            safe_msg, _ = self._pii_filter.scan_and_redact(safe_exc_message(exc))
+            self._audit.emit(
+                "PAYMENT_ERROR",
+                resource_url=details.resource_url,
+                amount_usd=paid_usd,
+                network=details.network,
+                outcome="blocked",
+                error_message=safe_msg,
+            )
+            # Drop the cause (F-07, 2026-06-03): a wallet/signer SDK exception can
+            # carry key material, mnemonics, or raw payloads in its message and
+            # traceback. The truncated+redacted message is in the audit record.
+            raise X402PaymentError("Payment signing failed") from None
+        except BaseException:
+            self._emit_best_effort(details, paid_usd, "blocked", "signing cancelled")
+            raise
+        finally:
+            if not signed:
+                self._pipeline.rollback(
+                    resource_url=rollback_key, amount_usd=paid_usd, fingerprint=fingerprint
+                )
+
+    def _record_signed(
+        self, details: PaymentDetails, paid_usd: float, rollback_key: str, fingerprint: str
+    ) -> None:
+        """Write ``PAYMENT_SIGNED`` before the token leaves the process (fail-closed).
+
+        A signed authorization that the audit trail never saw is the gap of
+        2026-11-01 #5: the paid retry could fail or stall and leave no record. If
+        this write fails the token is not sent and the commit is rolled back.
+        """
+        try:
+            self._audit.emit(
+                "PAYMENT_SIGNED",
+                resource_url=details.resource_url,
+                amount_usd=paid_usd,
+                network=details.network,
+                outcome="signed",
+            )
+        except Exception:
+            self._pipeline.rollback(
+                resource_url=rollback_key, amount_usd=paid_usd, fingerprint=fingerprint
+            )
+            raise X402PaymentError("Audit record could not be written; payment not sent") from None
+
+    async def _send_paid(
+        self,
+        method: str,
+        url: object,
+        kwargs: dict[str, Any],
+        details: PaymentDetails,
+        paid_usd: float,
+    ) -> httpx.Response:
+        """Send the paid retry; on any failure record it as unconfirmed and re-raise.
+
+        No rollback: the token has left the process and the payment may have
+        settled, so the spend stays charged and the fingerprint stays used.
+        """
+        try:
+            return await self._httpx.request(method, url, **kwargs)  # type: ignore[arg-type]
+        except BaseException as exc:
+            safe_msg, _ = self._pii_filter.scan_and_redact(safe_exc_message(exc))
+            message = safe_msg or type(exc).__name__
+            self._emit_best_effort(details, paid_usd, "unconfirmed", message)
+            raise
+
+    def _emit_best_effort(
+        self, details: PaymentDetails, paid_usd: float, outcome: str, message: str
+    ) -> None:
+        try:
+            self._audit.emit(
+                "PAYMENT_ERROR",
+                resource_url=details.resource_url,
+                amount_usd=paid_usd,
+                network=details.network,
+                outcome=outcome,
+                error_message=message,
+            )
+        except Exception:
+            logger.exception("PAYMENT_ERROR audit write failed")
 
     def _refuse_cross_origin_redirect(self, resp: httpx.Response, requested_url: str) -> None:
         """Refuse to pay when a followed redirect left the requested origin.

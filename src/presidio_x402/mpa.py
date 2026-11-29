@@ -465,11 +465,14 @@ class MPAEngine:
         amount_usd: float,
         *,
         provided_signatures: dict[str, str] | None = None,
-    ) -> None:
+    ) -> Literal["skipped", "approved"]:
         """Request multi-party approval for a payment.
 
-        Payments below ``config.min_amount_usd`` are approved immediately
-        without contacting any approvers.
+        Payments below ``config.min_amount_usd`` are let through without
+        contacting any approvers; the return value says which case applied, so
+        callers do not record a skip as an approval.
+
+        Returns ``"skipped"`` (below ``min_amount_usd``) or ``"approved"``.
 
         Parameters
         ----------
@@ -497,7 +500,7 @@ class MPAEngine:
                 amount_usd,
                 self.config.min_amount_usd,
             )
-            return
+            return "skipped"
 
         webhook_approvers = [a for a in self.config.approvers if a.mode == "webhook"]
         crypto_approvers = [a for a in self.config.approvers if a.mode == "crypto"]
@@ -550,7 +553,10 @@ class MPAEngine:
                     _canonical_payload(details, amount_usd, ts),
                     hashlib.sha256,
                 ).hexdigest()
-                if hmac.compare_digest(expected, hexsig.lower()):
+                # compare_digest raises TypeError on non-ASCII str; compare bytes so a
+                # hostile signature is a mismatch, not an exception after the commit.
+                given = hexsig.lower().encode("utf-8", "surrogatepass")
+                if hmac.compare_digest(expected.encode("ascii"), given):
                     approved_ids.add(approver.approver_id)
                     logger.info("MPA crypto approval verified: %s", approver.approver_id)
                 else:
@@ -627,6 +633,7 @@ class MPAEngine:
             self.config.threshold,
             sorted(approved_ids),
         )
+        return "approved"
 
     # ------------------------------------------------------------------
     # Internal helpers

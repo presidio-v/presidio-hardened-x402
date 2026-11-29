@@ -80,6 +80,43 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   defaulted). A signer uses `x402_version` to build the matching `PaymentPayload`; building it
   remains the signer's job.
 
+- **One refund per rejected payment, never another payment's fingerprint** (2026-11-01 #6,
+  2026-11-29 `core.apply.replay-rejection-no-spend-rollback`). After the spend is recorded,
+  every exit from `ScreeningPipeline.apply` that does not return refunds it exactly once (replay
+  rejection, MPA denial or timeout, a malformed MPA signature, a store error, cancellation) and
+  releases the replay fingerprint only if this call recorded it, so a replayed or malformed
+  offer no longer drains the budget and a duplicate stays blocked. A non-ASCII MPA
+  countersignature is a mismatch instead of a `TypeError`.
+- **Cancellation during signing rolls back** (2026-11-29 N6): the rollback runs in `finally`,
+  and `CancelledError` is re-raised unchanged.
+- **`PAYMENT_SIGNED` is written before the payment token leaves the process, fail-closed**
+  (2026-11-01 #5). If the audit writer fails, the token is not sent and the commit is rolled
+  back. A paid retry that fails or is cancelled is recorded as `PAYMENT_ERROR` with outcome
+  `unconfirmed` (spend stays charged: the payment may have settled), and a failing
+  `PAYMENT_ALLOWED` write no longer loses the paid response.
+- **Signed-but-failed capacity payments count toward the SLO caps** (2026-11-29 N4). The new
+  per-request `on_payment_signed=` callback reports the signed amount before the paid retry;
+  `X402CapacityProvider` uses it, and `SLOPaymentBroker` charges the SLO ledger, cooldown and
+  escalation for an unconfirmed payment (`SLO_PAYMENT_UNCONFIRMED`, decision `"unconfirmed"`).
+- **SLO triggers must be fresh, single-use and ordered** (2026-11-29 N5). `ArchTranslucencyAdapter`
+  refuses a trigger without a timezone-aware `observed_at`, older than
+  `max_trigger_age_seconds` (default 900) or more than 60 s in the future, one it already
+  accepted, and one not newer than the last accepted trigger for the same signer and SLO
+  (healthy ones included, so a replay cannot reset escalation). `None` turns this off.
+- **Offer amounts must be plain decimals; pricing refusals are audited** (claims pass C05,
+  2026-11-29). `maxAmountRequired` must match `[0-9]{1,30}(.[0-9]{1,18})?`: exponents, signs,
+  whitespace, underscores and non-ASCII digits are refused at parse time, JSON ints are bounded
+  by digit count and floats rendered without exponent (`math.isfinite`, no overflow on huge
+  ints). An unpriceable currency or a remote-screening failure now writes `PAYMENT_ERROR`, and
+  `amount_to_usd` errors no longer echo the server's amount or currency.
+- **An MPA skip below `min_amount_usd` is no longer recorded as an approval** (claims pass
+  C10): no `approved` metric, and the payment-decision record keeps `mpa` at `NOT_REQUIRED`.
+  `MPAEngine.request_approval` now returns `"skipped"` or `"approved"`. SLO broker blocks are
+  metered when the new `metrics_collector=` is set.
+- **Decision-record failures are visible** (claims pass C21): a failed payment-decision@1
+  emission writes `DECISION_REF_FAILED`; with the new `require_decision_ref=True` the payment
+  is refused and refunded instead of signed without a record.
+
 ### Changed
 
 - **The paid retry uses the header of the offer's x402 version**: `PAYMENT-SIGNATURE` for v2,

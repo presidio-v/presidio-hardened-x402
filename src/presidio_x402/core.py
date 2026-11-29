@@ -18,6 +18,7 @@ existing gateway test suite is the conformance proof.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from dataclasses import replace
@@ -33,6 +34,7 @@ from .exceptions import (
     PIIBlockedError,
     PolicyViolationError,
     ReplayDetectedError,
+    ScreeningError,
     WalletRotationError,
     X402PaymentError,
 )
@@ -97,23 +99,29 @@ def amount_to_usd(amount: str, currency: str) -> float:
     price oracle the USD value cannot be determined, and silently understating it
     would allow policy limits to be bypassed.
     """
+    # Messages never echo the amount or currency: both come from the paid server
+    # and reach audit records (2026-11-29 claims pass, C05).
     try:
         value = Decimal(amount)
-    except InvalidOperation as exc:
-        raise X402PaymentError(f"Invalid payment amount {amount!r}: not a numeric value") from exc
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise X402PaymentError("Invalid payment amount: not a numeric value") from exc
     if not value.is_finite() or value < 0:
         raise X402PaymentError(
-            f"Invalid payment amount {amount!r}: must be a finite non-negative number. "
+            "Invalid payment amount: must be a finite non-negative number. "
             "Non-finite values (nan, inf, -inf) bypass comparison-based limit checks "
             "and are rejected to preserve policy enforcement integrity."
         )
     if currency.upper() not in _USD_PEGGED:
         raise X402PaymentError(
-            f"Unsupported currency {currency!r} for policy enforcement. "
+            "Unsupported currency for policy enforcement. "
             f"Supported stablecoins: {sorted(_USD_PEGGED)}. "
             "For non-stablecoin payments configure a custom price oracle."
         )
-    return float(value)
+    usd = float(value)
+    if not math.isfinite(usd):
+        # Decimal("1e400") is finite, its float is not.
+        raise X402PaymentError("Invalid payment amount: out of range")
+    return usd
 
 
 class _NullDecisionRecorder:
@@ -252,7 +260,10 @@ class ScreeningPipeline:
         gate_parents: GateParents | None = None,
         wallet_pin_store: WalletPinStore | None = None,
         wallet_pinning: Literal["warn", "block"] | None = None,
+        require_decision_ref: bool = False,
     ) -> None:
+        if require_decision_ref and decision_ref_emitter is None:
+            raise ValueError("require_decision_ref=True requires a decision_ref_emitter")
         if remote_screening and screening_client is None:
             raise ValueError("remote_screening=True requires a screening_client instance")
         if wallet_pinning is not None and wallet_pinning not in ("warn", "block"):
@@ -281,6 +292,9 @@ class ScreeningPipeline:
         # default) NO decision-ref code path runs and apply() is byte-identical to
         # prior releases. See presidio_x402.decision_ref.
         self._decision_emitter = decision_ref_emitter
+        # When set, a payment whose payment-decision@1 record cannot be written is
+        # refused (and its spend refunded) instead of signed without a record.
+        self._require_decision_ref = require_decision_ref
         self._capability_chain = capability_chain
         # Gate-certificate parents (issue #160): operator-configured, verified at
         # load time (presidio_x402.gate). Only read on the decision-ref path.
@@ -544,7 +558,7 @@ class ScreeningPipeline:
         On MPA denial/timeout the spend + replay commit is rolled back before
         re-raising.
         """
-        amount_usd = amount_to_usd(details.amount, details.currency)
+        amount_usd = self._price(details)
 
         self._enforce_request_cap(details, amount_usd, max_amount_usd)
         # Bind the offer to the request: a paid server controls its 402 offer,
@@ -571,77 +585,181 @@ class ScreeningPipeline:
         # passed downstream to signer / MPA — only used for the local HMAC.
         original_resource_url = policy_url
 
-        # ------------------------------------------------------------------
-        # 1. PII Filter (local regex/NLP or remote screening service)
-        # ------------------------------------------------------------------
-        # Per-stage redaction timing is measured only when a StageTiming sink is
-        # provided (E2 harness); when it is None no perf_counter call is made and
-        # the path is byte-identical to prior releases.
+        # 1. PII Filter (local regex/NLP or remote screening service). Per-stage
+        # redaction timing is measured only when a StageTiming sink is provided
+        # (E2 harness); when it is None no perf_counter call is made.
         red_t0 = time.perf_counter_ns() if stage_timings is not None else 0
-        details, clean_url, pii_entities = await self._screen_pii(details, amount_usd)
-
+        details, clean_url, pii_entities = await self._screen_pii_audited(details, amount_usd)
         if stage_timings is not None:
             stage_timings.redaction_ns = time.perf_counter_ns() - red_t0
-
         recorder.record_pii(pii_entities, self._pii_action)
 
-        # ------------------------------------------------------------------
         # 2. Trusted-wallet allowlist, then 2.1 pay-to pinning
-        # ------------------------------------------------------------------
         self._screen_wallet(original_resource_url, details, amount_usd, clean_url)
 
-        # ------------------------------------------------------------------
-        # 2.5 Capability enforcement (capability-grant@1, pre-transmission)
-        # ------------------------------------------------------------------
-        # Opt-in explicit stage. Placed AFTER PII redaction + trusted-wallet and
-        # BEFORE the policy/replay gates on purpose: capability authorisation is a
-        # pure, side-effect-free predicate over (url, amount, time), so denying it
-        # here — before the stateful policy ledger records spend and before a
-        # replay fingerprint is committed — needs no compensating rollback. The
-        # caveats ARE the spending authority (they project to PolicyConfig via the
-        # existing bridge); enforcing them just-in-time is the E2 cross. Uses the
-        # ORIGINAL (pre-redaction) URL so endpoint-prefix matching sees the real
-        # host/path, exactly as the replay fingerprint and wallet allowlist do.
+        # 2.5 Capability enforcement: side-effect free, so before anything is recorded.
         if self._capability_enforcer is not None:
-            from .capability import CapabilityError
+            self._enforce_capability(
+                details,
+                amount_usd,
+                original_resource_url,
+                clean_url,
+                pii_entities,
+                presented_chain,
+                stage_timings,
+            )
 
-            cap_entities = sorted({e.entity_type for e in pii_entities})
-            if not cap_entities:
-                cap_pii_verdict, cap_pii_mutated = "PII_NONE", False
-            elif self._pii_action == "redact":
-                cap_pii_verdict, cap_pii_mutated = "PII_REDACTED", True
-            elif self._pii_action == "warn":
-                cap_pii_verdict, cap_pii_mutated = "PII_WARNED", False
-            else:
-                cap_pii_verdict, cap_pii_mutated = "PII_NONE", False
-            try:
-                self._capability_enforcer.enforce(
+        # 3. Policy Engine: records the spend.
+        self._check_policy(policy_url, amount_usd, details, clean_url, recorder)
+
+        # From here the spend is committed. Every exit that does not return it to
+        # the caller refunds it exactly once, and releases the replay fingerprint
+        # only if this call recorded it: releasing after a ReplayDetectedError would
+        # free the *earlier* payment's fingerprint and let the next duplicate
+        # through (2026-11-01 #6, 2026-11-29 core.apply.replay-rejection). A second
+        # refund would be worse than none, because the ledger pops the latest entry
+        # of that amount, which may belong to another payment.
+        fingerprint = compute_fingerprint(
+            resource_url=original_resource_url,  # ORIGINAL URL — see top of method
+            pay_to=details.pay_to,
+            amount=details.amount,
+            currency=details.currency,
+            deadline_seconds=details.deadline_seconds,
+            network=details.network,
+            asset=details.asset,
+        )
+        recorded = False
+        try:
+            # 4. Replay Guard
+            self._check_replay(fingerprint, amount_usd, details, clean_url, recorder)
+            recorded = True
+            # 5. Multi-Party Authorization (if configured)
+            await self._authorize_mpa(details, amount_usd, mpa_signatures, clean_url, recorder)
+            recorder.record_trusted_wallet()
+            # Emit the signed payment-decision@1 record immediately before returning
+            # to the caller, which signs next. No network I/O on this path.
+            if self._decision_emitter is not None:
+                ev_t0 = time.perf_counter_ns() if stage_timings is not None else 0
+                self._emit_decision_ref(
                     details,
-                    amount_usd,
-                    resource_url=original_resource_url,
-                    presented_chain=presented_chain,
-                    timing=stage_timings,
-                    pii_verdict=cap_pii_verdict,
-                    pii_entities=cap_entities,
-                    pii_mutated=cap_pii_mutated,
-                )
-            except CapabilityError as exc:
-                safe_msg, _ = self._pii_filter.scan_and_redact(safe_exc_message(exc))
-                self._audit.emit(
-                    "CAPABILITY_BLOCKED",
-                    resource_url=clean_url,
+                    recorder.controls,
+                    raw_offer_hash=raw_offer_hash,
+                    on_decision_ref=on_decision_ref,
+                    clean_url=clean_url,
                     amount_usd=amount_usd,
-                    network=details.network,
-                    outcome="blocked",
-                    error_message=safe_msg,
                 )
-                if self._metrics:
-                    self._metrics.record_payment_blocked("capability", amount_usd)
-                raise
+                if stage_timings is not None:
+                    stage_timings.evidence_write_ns = time.perf_counter_ns() - ev_t0
+        except BaseException:
+            self._policy.refund(resource_url=policy_url, amount_usd=amount_usd)
+            if recorded:
+                self._replay.release(fingerprint)
+            raise
 
-        # ------------------------------------------------------------------
-        # 3. Policy Engine
-        # ------------------------------------------------------------------
+        return details, fingerprint
+
+    def _price(self, details: PaymentDetails) -> float:
+        """USD value of the offer, or an audited refusal (C05: no silent block)."""
+        try:
+            return amount_to_usd(details.amount, details.currency)
+        except X402PaymentError as exc:
+            safe_url, _ = self._pii_filter.scan_and_redact(details.resource_url)
+            self._audit.emit(
+                "PAYMENT_ERROR",
+                resource_url=safe_url,
+                network=details.network,
+                outcome="blocked",
+                error_message=safe_exc_message(exc),
+            )
+            if self._metrics:
+                self._metrics.record_payment_blocked("error", 0.0)
+            raise
+
+    async def _screen_pii_audited(
+        self, details: PaymentDetails, amount_usd: float
+    ) -> tuple[PaymentDetails, str, list[EntityResult]]:
+        """Stage 1 with an audit record when the remote screener fails (C05)."""
+        try:
+            return await self._screen_pii(details, amount_usd)
+        except ScreeningError as exc:
+            safe_url, _ = self._pii_filter.scan_and_redact(details.resource_url)
+            safe_msg, _ = self._pii_filter.scan_and_redact(safe_exc_message(exc))
+            self._audit.emit(
+                "PAYMENT_ERROR",
+                resource_url=safe_url,
+                amount_usd=amount_usd,
+                network=details.network,
+                outcome="blocked",
+                error_message=safe_msg,
+            )
+            if self._metrics:
+                self._metrics.record_payment_blocked("error", amount_usd)
+            raise
+
+    def _enforce_capability(
+        self,
+        details: PaymentDetails,
+        amount_usd: float,
+        original_resource_url: str,
+        clean_url: str,
+        pii_entities: list[EntityResult],
+        presented_chain: list[dict[str, object]] | None,
+        stage_timings: StageTiming | None,
+    ) -> None:
+        """Stage 2.5 — capability-grant@1 enforcement, before the stateful gates.
+
+        Placed AFTER PII redaction + trusted-wallet and BEFORE the policy/replay
+        gates on purpose: capability authorisation is a pure, side-effect-free
+        predicate over (url, amount, time), so denying it here — before the
+        stateful policy ledger records spend and before a replay fingerprint is
+        committed — needs no compensating rollback. Uses the ORIGINAL
+        (pre-redaction) URL so endpoint-prefix matching sees the real host/path.
+        """
+        from .capability import CapabilityError
+
+        cap_entities = sorted({e.entity_type for e in pii_entities})
+        if not cap_entities:
+            cap_pii_verdict, cap_pii_mutated = "PII_NONE", False
+        elif self._pii_action == "redact":
+            cap_pii_verdict, cap_pii_mutated = "PII_REDACTED", True
+        elif self._pii_action == "warn":
+            cap_pii_verdict, cap_pii_mutated = "PII_WARNED", False
+        else:
+            cap_pii_verdict, cap_pii_mutated = "PII_NONE", False
+        try:
+            self._capability_enforcer.enforce(  # type: ignore[union-attr]
+                details,
+                amount_usd,
+                resource_url=original_resource_url,
+                presented_chain=presented_chain,
+                timing=stage_timings,
+                pii_verdict=cap_pii_verdict,
+                pii_entities=cap_entities,
+                pii_mutated=cap_pii_mutated,
+            )
+        except CapabilityError as exc:
+            safe_msg, _ = self._pii_filter.scan_and_redact(safe_exc_message(exc))
+            self._audit.emit(
+                "CAPABILITY_BLOCKED",
+                resource_url=clean_url,
+                amount_usd=amount_usd,
+                network=details.network,
+                outcome="blocked",
+                error_message=safe_msg,
+            )
+            if self._metrics:
+                self._metrics.record_payment_blocked("capability", amount_usd)
+            raise
+
+    def _check_policy(
+        self,
+        policy_url: str,
+        amount_usd: float,
+        details: PaymentDetails,
+        clean_url: str,
+        recorder: _DecisionRecorder | _NullDecisionRecorder,
+    ) -> None:
+        """Stage 3 — spending policy; records the spend when it passes."""
         with security_control_span(
             "policy",
             amount_usd=amount_usd,
@@ -674,18 +792,15 @@ class ScreeningPipeline:
                     self._metrics.record_payment_blocked("policy", amount_usd)
                 raise
 
-        # ------------------------------------------------------------------
-        # 4. Replay Guard
-        # ------------------------------------------------------------------
-        fingerprint = compute_fingerprint(
-            resource_url=original_resource_url,  # ORIGINAL URL — see top of method
-            pay_to=details.pay_to,
-            amount=details.amount,
-            currency=details.currency,
-            deadline_seconds=details.deadline_seconds,
-            network=details.network,
-            asset=details.asset,
-        )
+    def _check_replay(
+        self,
+        fingerprint: str,
+        amount_usd: float,
+        details: PaymentDetails,
+        clean_url: str,
+        recorder: _DecisionRecorder | _NullDecisionRecorder,
+    ) -> None:
+        """Stage 4 — replay guard; records the fingerprint when it is fresh."""
         with security_control_span(
             "replay",
             amount_usd=amount_usd,
@@ -715,66 +830,55 @@ class ScreeningPipeline:
                     self._metrics.record_payment_blocked("replay", amount_usd)
                 raise
 
-        # ------------------------------------------------------------------
-        # 5. Multi-Party Authorization (if configured)
-        # ------------------------------------------------------------------
-        if self._mpa is not None:
-            with security_control_span(
-                "mpa",
-                amount_usd=amount_usd,
-                network=details.network,
-                mpa_threshold=self._mpa.config.threshold,
-            ) as mpa_span:
-                try:
-                    await self._mpa.request_approval(
-                        details, amount_usd, provided_signatures=mpa_signatures
-                    )
-                    set_span_attribute(mpa_span, "presidio_x402.outcome", "approved")
-                    if self._metrics:
-                        self._metrics.record_mpa_event("approved")
-                    recorder.record_mpa(self._mpa.config.threshold)
-                except (MPADeniedError, MPATimeoutError) as exc:
-                    # Roll back the spend + replay fingerprint committed at steps 3–4:
-                    # an MPA-denied/timed-out payment was never signed, so it must not
-                    # charge the budget or burn the fingerprint (which would block the
-                    # legitimate crypto-mode retry that carries the countersignatures).
-                    self.rollback(
-                        resource_url=policy_url,
-                        amount_usd=amount_usd,
-                        fingerprint=fingerprint,
-                    )
-                    outcome = "timeout" if isinstance(exc, MPATimeoutError) else "denied"
-                    set_span_attribute(mpa_span, "presidio_x402.outcome", outcome)
-                    safe_msg, _ = self._pii_filter.scan_and_redact(safe_exc_message(exc))
-                    self._audit.emit(
-                        "MPA_BLOCKED",
-                        resource_url=clean_url,
-                        amount_usd=amount_usd,
-                        network=details.network,
-                        outcome="blocked",
-                        error_message=safe_msg,
-                    )
-                    if self._metrics:
-                        self._metrics.record_mpa_event(outcome)
-                        self._metrics.record_payment_blocked(f"mpa_{outcome}", amount_usd)
-                    raise
+    async def _authorize_mpa(
+        self,
+        details: PaymentDetails,
+        amount_usd: float,
+        mpa_signatures: dict[str, str] | None,
+        clean_url: str,
+        recorder: _DecisionRecorder | _NullDecisionRecorder,
+    ) -> None:
+        """Stage 5 — multi-party authorization. The caller refunds on any raise.
 
-        recorder.record_trusted_wallet()
-
-        # Emit the signed payment-decision@1 record immediately before returning
-        # to the caller, which signs next. No network I/O on this path.
-        if self._decision_emitter is not None:
-            ev_t0 = time.perf_counter_ns() if stage_timings is not None else 0
-            self._emit_decision_ref(
-                details,
-                recorder.controls,
-                raw_offer_hash=raw_offer_hash,
-                on_decision_ref=on_decision_ref,
-            )
-            if stage_timings is not None:
-                stage_timings.evidence_write_ns = time.perf_counter_ns() - ev_t0
-
-        return details, fingerprint
+        A payment below ``min_amount_usd`` skips MPA; that is neither metered nor
+        recorded as an approval, so a signed decision record never claims an
+        approval that did not happen (2026-11-29 claims pass, C10).
+        """
+        if self._mpa is None:
+            return
+        with security_control_span(
+            "mpa",
+            amount_usd=amount_usd,
+            network=details.network,
+            mpa_threshold=self._mpa.config.threshold,
+        ) as mpa_span:
+            try:
+                status = await self._mpa.request_approval(
+                    details, amount_usd, provided_signatures=mpa_signatures
+                )
+            except (MPADeniedError, MPATimeoutError) as exc:
+                outcome = "timeout" if isinstance(exc, MPATimeoutError) else "denied"
+                set_span_attribute(mpa_span, "presidio_x402.outcome", outcome)
+                safe_msg, _ = self._pii_filter.scan_and_redact(safe_exc_message(exc))
+                self._audit.emit(
+                    "MPA_BLOCKED",
+                    resource_url=clean_url,
+                    amount_usd=amount_usd,
+                    network=details.network,
+                    outcome="blocked",
+                    error_message=safe_msg,
+                )
+                if self._metrics:
+                    self._metrics.record_mpa_event(outcome)
+                    self._metrics.record_payment_blocked(f"mpa_{outcome}", amount_usd)
+                raise
+            if status == "skipped":
+                set_span_attribute(mpa_span, "presidio_x402.outcome", "skipped")
+                return
+            set_span_attribute(mpa_span, "presidio_x402.outcome", "approved")
+            if self._metrics:
+                self._metrics.record_mpa_event("approved")
+            recorder.record_mpa(self._mpa.config.threshold)
 
     def _screen_wallet(
         self,
@@ -902,12 +1006,15 @@ class ScreeningPipeline:
         *,
         raw_offer_hash: str | None = None,
         on_decision_ref: Callable[[Mapping[str, object]], None] | None = None,
+        clean_url: str = "",
+        amount_usd: float = 0.0,
     ) -> None:
         """Build and write one payment-decision@1 record (opt-in path only).
 
-        Best-effort by contract: emission must never change the payment outcome,
-        so any emitter/signing failure is caught and logged rather than raised —
-        a decision the gateway already made must not be undone by a record of it.
+        Best-effort by default: an emitter/signing failure is logged and written
+        as a ``DECISION_REF_FAILED`` audit event, and the payment goes ahead. With
+        ``require_decision_ref=True`` the failure raises :class:`X402PaymentError`
+        instead, and :meth:`apply` refunds the spend (2026-11-29 claims pass, C21).
         """
         from .decision_ref import capability_parents, details_hash
 
@@ -937,4 +1044,19 @@ class ScreeningPipeline:
             if on_decision_ref is not None:
                 on_decision_ref(envelope)
         except Exception:
-            logger.exception("decision-ref emission failed (payment outcome unaffected)")
+            if self._require_decision_ref:
+                logger.exception("decision-ref emission failed; payment refused")
+            else:
+                logger.exception("decision-ref emission failed (payment outcome unaffected)")
+            self._audit.emit(
+                "DECISION_REF_FAILED",
+                resource_url=clean_url,
+                amount_usd=amount_usd,
+                network=details.network,
+                outcome="blocked" if self._require_decision_ref else "allowed",
+                error_message="payment-decision@1 record could not be written",
+            )
+            if self._require_decision_ref:
+                raise X402PaymentError(
+                    "Payment-decision record could not be written; refusing to pay"
+                ) from None

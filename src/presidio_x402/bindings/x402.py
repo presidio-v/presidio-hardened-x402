@@ -41,9 +41,11 @@ import contextlib
 import hashlib
 import json
 import logging
+import math
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Literal
 
 from .._types import PaymentDetails, SettlementReceipt
@@ -578,20 +580,42 @@ def _optional_str(entry: dict, name: str, where: str = _LEGACY_LABEL) -> str:
     return value
 
 
-def _amount(entry: dict) -> str:
-    """``maxAmountRequired`` as a decimal string.
+# An amount is plain ASCII decimal: up to 30 integer and 18 fractional digits, no
+# sign, exponent, whitespace, underscore or non-ASCII digit. Decimal() accepts all
+# of those and would price "1e400" as infinity or hand "1_0" to the signer
+# verbatim (2026-11-29 claims pass, C05).
+_AMOUNT_RE = re.compile(r"[0-9]{1,30}(?:\.[0-9]{1,18})?")
+_MAX_INT_DIGITS = 30
 
-    The spec sends a string. A JSON number is still accepted, as before, and
-    turned into its shortest decimal form (``repr``) so ``0.1`` stays ``"0.1"``;
-    booleans and non-finite numbers are refused here, other types fail as a
-    non-string.
+
+def _amount(entry: dict) -> str:
+    """``maxAmountRequired`` as a plain decimal string.
+
+    The spec sends a string, which must match ``_AMOUNT_RE``. A JSON number is
+    still accepted, as before: an int within 30 digits, or a finite float in its
+    shortest decimal form without exponent (``0.1`` stays ``"0.1"``, ``1e-05``
+    becomes ``"0.00001"``). Booleans and non-finite numbers are refused; the
+    error never echoes the value.
     """
     raw = entry.get("maxAmountRequired")
-    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-        if raw != raw or raw in (float("inf"), float("-inf")):
+    if isinstance(raw, bool):
+        raise X402PaymentError("Invalid 'maxAmountRequired' in X-PAYMENT entry: not a number")
+    if isinstance(raw, int):
+        # No math.isfinite on ints: it raises OverflowError above ~1e308.
+        if raw < 0 or len(str(raw)) > _MAX_INT_DIGITS:
+            raise X402PaymentError("Invalid 'maxAmountRequired' in X-PAYMENT entry: out of range")
+        return str(raw)
+    if isinstance(raw, float):
+        if not math.isfinite(raw):
             raise X402PaymentError("Invalid 'maxAmountRequired' in X-PAYMENT entry: not finite")
-        return repr(raw)
-    return _required_str(entry, "maxAmountRequired")
+        text = format(Decimal(repr(raw)), "f")
+    else:
+        text = _required_str(entry, "maxAmountRequired")
+    if not _AMOUNT_RE.fullmatch(text):
+        raise X402PaymentError(
+            "Invalid 'maxAmountRequired' in X-PAYMENT entry: not a plain decimal amount"
+        )
+    return text
 
 
 def _deadline_seconds(entry: dict) -> int:
