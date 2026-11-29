@@ -2,10 +2,10 @@
 # Copyright (c) 2026 PRESIDIO Group
 """LangChain adapter for presidio-hardened-x402.
 
-Provides a drop-in :class:`HardenedX402Tool` that wraps
-:class:`~presidio_x402.gateway.HardenedX402Client` as a LangChain
-``BaseTool``, enabling LangChain agents to make x402 payments with
-full PII redaction, spending policy enforcement, and replay detection.
+Provides :class:`HardenedX402Tool`, a LangChain ``BaseTool`` over
+:class:`~presidio_x402.gateway.HardenedX402Client`: PII redaction, spending
+policy and replay detection on every payment, plus a request guard on the
+URL and method the model chooses (see :mod:`presidio_x402.adapters._guard`).
 
 Requires ``langchain-core>=0.1.0``.
 
@@ -15,24 +15,31 @@ Usage::
 
     tool = HardenedX402Tool(
         payment_signer=my_signer,
+        allowed_origins=["https://api.example.com"],
         policy={"max_per_call_usd": 0.05, "daily_limit_usd": 2.0},
+        trusted_wallets={"https://api.example.com": {"0xKnownVendorWallet"}},
     )
 
-    # Use in any LangChain agent:
-    agent = initialize_agent(tools=[tool], ...)
+    # Or hand over a fully configured client:
+    tool = HardenedX402Tool(client=my_client, allowed_origins=["https://api.example.com"])
 
-    # Or call directly:
     result = await tool.arun("https://api.example.com/data")
+
+Construction is refused unless ``client=``, ``allowed_origins=`` or a policy
+with ``max_per_call_usd``/``daily_limit_usd`` bounds what the model can do.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from ..gateway import HardenedX402Client
+from ._guard import AdapterCore, split_client_options
 
 if TYPE_CHECKING:
-    from .._types import AuditWriter, PaymentSigner
+    from collections.abc import Iterable
+
+    from .._types import PaymentSigner
+    from ..gateway import HardenedX402Client
 
 try:  # pragma: no cover
     from langchain_core.tools import BaseTool
@@ -41,13 +48,14 @@ try:  # pragma: no cover
 
     class _X402Input(BaseModel):
         url: str = PydanticField(description="The resource URL to fetch via x402 payment")
-        method: str = PydanticField(default="GET", description="HTTP method")
+        method: str = PydanticField(default="GET", description="HTTP method (GET or POST)")
 
     class HardenedX402Tool(BaseTool):
         """LangChain tool that fetches x402-gated resources with Presidio security controls.
 
-        All payment metadata is scanned for PII before signing; spending policy
-        and replay detection are enforced on every call.
+        The model's URL and method are checked before any request is sent; all
+        payment metadata is scanned for PII before signing; spending policy and
+        replay detection are enforced on every call.
         """
 
         name: str = "hardened_x402_fetch"
@@ -58,7 +66,7 @@ try:  # pragma: no cover
         )
         args_schema: type[BaseModel] = _X402Input
 
-        # HardenedX402Client config — set at construction time
+        _core: AdapterCore
         _client: HardenedX402Client
 
         class Config:
@@ -66,34 +74,24 @@ try:  # pragma: no cover
 
         def __init__(
             self,
-            payment_signer: PaymentSigner | Any,
+            payment_signer: PaymentSigner | Any = None,
             *,
-            policy: dict | None = None,
-            pii_mode: str = "regex",
-            pii_entities: list[str] | None = None,
-            pii_action: str = "redact",
-            replay_ttl: int = 300,
-            redis_url: str | None = None,
-            audit_writer: AuditWriter | None = None,
-            agent_id: str | None = None,
+            client: HardenedX402Client | None = None,
+            allowed_origins: Iterable[str] | None = None,
+            allowed_methods: Iterable[str] | None = None,
             **kwargs: Any,
         ) -> None:
-            super().__init__(**kwargs)
-            object.__setattr__(
-                self,
-                "_client",
-                HardenedX402Client(
-                    payment_signer=payment_signer,
-                    policy=policy,
-                    pii_mode=pii_mode,
-                    pii_entities=pii_entities,
-                    pii_action=pii_action,
-                    replay_ttl=replay_ttl,
-                    redis_url=redis_url,
-                    audit_writer=audit_writer,
-                    agent_id=agent_id,
-                ),
+            client_options, tool_options = split_client_options(kwargs)
+            super().__init__(**tool_options)
+            core = AdapterCore(
+                payment_signer,
+                client=client,
+                allowed_origins=allowed_origins,
+                allowed_methods=allowed_methods,
+                client_options=client_options,
             )
+            object.__setattr__(self, "_core", core)
+            object.__setattr__(self, "_client", core.client)
 
         def _run(self, url: str, method: str = "GET") -> str:
             raise NotImplementedError(
@@ -102,8 +100,7 @@ try:  # pragma: no cover
 
         async def _arun(self, url: str, method: str = "GET") -> str:
             """Fetch *url* via x402 payment with all security controls applied."""
-            response = await self._client._request(method.upper(), url)
-            return response.text
+            return await self._core.fetch(url, method)
 
         async def aclose(self) -> None:
             """Close the underlying httpx client."""
