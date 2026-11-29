@@ -5,7 +5,7 @@ Give a LangChain agent the ability to pay for x402-gated resources with the full
 ## Install
 
 ```bash
-pip install "presidio-hardened-x402[langchain]>=0.5,<0.6"
+pip install "presidio-hardened-x402[langchain]>=0.15,<0.16"
 ```
 
 The extra enforces `langchain-core>=1.3.3` (CVE-2026-44843 floor — see `_KNOWN_VULNERABLE` in the package).
@@ -36,7 +36,24 @@ The tool is async-only (`arun`); the sync `run` path raises by design — paymen
 
 ## Why this matters for agents specifically
 
-The agent chooses *what* to pay for at runtime; you keep control of *how much, to whom, and with what data*. The agent cannot exceed `daily_limit_usd`, repeat a payment (fingerprint TTL), leak user PII through payment metadata it composes, or pay an unexpected wallet when `trusted_wallets` is set. Every attempt — allowed or blocked — lands in the HMAC-chained audit log keyed by `agent_id`.
+The agent chooses *what* to pay for at runtime; you keep control of *how much and with what data* (see the limits below for *to whom*). The agent cannot exceed `daily_limit_usd`, repeat a payment (fingerprint TTL), or leak user PII through payment metadata it composes. Every attempt, allowed or blocked, lands in the HMAC-chained audit log keyed by `agent_id`.
+
+## Limits of the adapter (until 0.16.0)
+
+The tool passes the URL and HTTP method the model chooses straight to the client. It does not
+restrict the scheme, origin, private or link-local addresses, or the method, so content that steers
+the model (prompt injection) can make the agent host fetch any address it can reach, including cloud
+metadata and internal services, and read the response back. The constructor also does not forward
+`trusted_wallets`, `wallet_pinning`, `mpa_engine`, `capability_enforcer`, `decision_ref_emitter` or
+`httpx_client`, so those controls cannot be enabled for model-driven payments.
+
+Until the 0.16.0 fix (a prebuilt client, `allowed_origins`, address and method checks):
+
+- always set `policy` with `max_per_call_usd` and `daily_limit_usd`; without it no spending cap applies;
+- run the agent where outbound traffic is limited to the origins it should pay (egress proxy or firewall);
+- if you need the payee controls, call `HardenedX402Client` directly instead of through the tool.
+
+Tracked in the 2026-11-29 rotation audit (`adapters-llm-url-method-unvalidated-fetch-sink`).
 
 ## Production checklist
 
