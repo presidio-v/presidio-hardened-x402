@@ -77,6 +77,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from ._netguard import ip_is_blocked
 from .exceptions import MPADeniedError, MPATimeoutError, MPAWebhookURLError
 from .replay_guard import compute_fingerprint
 
@@ -86,31 +87,15 @@ if TYPE_CHECKING:
 logger = logging.getLogger("presidio_x402.mpa")
 _MPA_RESPONSE_MAX_BYTES = 1_048_576
 
-# Networks that must never be reachable by an MPA webhook — SSRF defense.
-# Covers loopback, RFC1918 private ranges, link-local (incl. IMDS 169.254.169.254),
-# CGNAT, and IPv6 equivalents. A webhook URL resolving into any of these is refused
-# both at config time (IP literals) and at request time (post-DNS).
-_BLOCKED_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
-    ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("172.16.0.0/12"),
-    ipaddress.ip_network("192.168.0.0/16"),
-    ipaddress.ip_network("127.0.0.0/8"),
-    ipaddress.ip_network("169.254.0.0/16"),
-    ipaddress.ip_network("100.64.0.0/10"),
-    ipaddress.ip_network("0.0.0.0/8"),
-    ipaddress.ip_network("::1/128"),
-    ipaddress.ip_network("fc00::/7"),
-    ipaddress.ip_network("fe80::/10"),
-    ipaddress.ip_network("::/128"),
-)
-
 
 def _ip_is_blocked(addr_str: str) -> bool:
-    try:
-        addr = ipaddress.ip_address(addr_str)
-    except ValueError:
-        return False
-    return any(addr in net for net in _BLOCKED_NETWORKS)
+    """SSRF defence for webhook hosts: see :func:`presidio_x402._netguard.ip_is_blocked`.
+
+    Covers loopback, private, link-local (incl. IMDS 169.254.169.254), CGNAT,
+    multicast, reserved and site-local ranges, and IPv6 forms that embed an IPv4
+    address (mapped, compatible, NAT64, 6to4), judged by the embedded address.
+    """
+    return ip_is_blocked(addr_str)
 
 
 def _validate_webhook_url(url: str) -> None:

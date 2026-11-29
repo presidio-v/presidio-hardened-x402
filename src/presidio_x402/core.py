@@ -348,6 +348,22 @@ class ScreeningPipeline:
         origin than the request."""
         if requested_url is None:
             return details.resource_url
+        requested = httpx.URL(requested_url)
+        if requested.scheme not in ("http", "https") or not requested.host:
+            # A relative URL has an empty origin; two empty origins must never
+            # compare equal and skip the per-origin controls (11-29 audit N1).
+            safe_req, _ = self._pii_filter.scan_and_redact(str(requested_url))
+            self._audit.emit(
+                "PAYMENT_ERROR",
+                resource_url=safe_req,
+                amount_usd=amount_usd,
+                network=details.network,
+                outcome="blocked",
+                error_message="requested URL is not an absolute http(s) URL",
+            )
+            if self._metrics:
+                self._metrics.record_payment_blocked("error", amount_usd)
+            raise X402PaymentError("Requested URL is not absolute; refusing to pay")
         if resource_origin(details.resource_url) != resource_origin(requested_url):
             safe_req, _ = self._pii_filter.scan_and_redact(canonical_request_url(requested_url))
             self._audit.emit(
