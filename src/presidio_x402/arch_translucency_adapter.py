@@ -94,14 +94,23 @@ class ArchTranslucencyAdapter:
         Override attested-content field names if arch-translucency labels them
         differently from the defaults (``slo``/``value``/``threshold``/``window``).
     max_trigger_age_seconds:
-        A trigger is accepted only with an ISO-8601 ``observed_at`` carrying a
-        timezone, no older than this and at most 60 s in the future. Each verified
-        (signer, content) is accepted once, and per (signer, SLO) only a strictly
-        newer ``observed_at`` than the last accepted one, healthy or degraded, so a
-        replayed envelope cannot buy capacity again or reset the escalation
-        counter. ``None`` turns all three checks off (the pre-0.16 behaviour).
+        Replay window. Each verified (signer, content) is accepted once within it.
+        When the signed content carries an ISO-8601 ``observed_at`` with a
+        timezone, the trigger must also be no older than this, at most 60 s in the
+        future, and not older than the last accepted trigger for the same signer
+        and SLO (healthy or degraded), so a replayed envelope cannot buy capacity
+        again or reset the escalation counter. ``None`` turns all checks off (the
+        pre-0.16 behaviour).
+    require_observed_at:
+        Refuse triggers whose signed content has no usable ``observed_at``.
+        ``False`` in 0.16.x because the arch-translucency producer does not sign
+        that field yet: such triggers get only the single-use check and a warning.
+        The default becomes ``True`` in 0.17.0.
     clock:
         Wall clock in seconds since the epoch (injectable for tests).
+
+    The replay state is in memory and per instance: a restart or a second
+    adapter instance starts with an empty window.
     """
 
     def __init__(
@@ -111,6 +120,7 @@ class ArchTranslucencyAdapter:
         expected_signers: Iterable[str] | None = None,
         field_map: Mapping[str, str] | None = None,
         max_trigger_age_seconds: float | None = DEFAULT_MAX_TRIGGER_AGE_SECONDS,
+        require_observed_at: bool = False,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._trust = load_trust_store(trust)
@@ -119,6 +129,7 @@ class ArchTranslucencyAdapter:
         if max_trigger_age_seconds is not None and max_trigger_age_seconds <= 0:
             raise ValueError("max_trigger_age_seconds must be positive or None")
         self._max_age = max_trigger_age_seconds
+        self._require_observed_at = require_observed_at
         self._clock = clock
         self._seen: dict[tuple[str, str], float] = {}
         self._latest: dict[tuple[str, str], float] = {}
@@ -178,12 +189,17 @@ class ArchTranslucencyAdapter:
         """Freshness, single use and ordering (fail-closed); records an accepted trigger."""
         if self._max_age is None:
             return True
+        now = self._clock()
         observed = _parse_observed_at(trigger.observed_at)
         if observed is None:
-            logger.warning("trigger without a timezone-aware observed_at; rejecting")
-            return False
-        now = self._clock()
-        if now - observed > self._max_age or observed - now > _FUTURE_SKEW_SECONDS:
+            if self._require_observed_at:
+                logger.warning("trigger without a signed, timezone-aware observed_at; rejecting")
+                return False
+            logger.warning(
+                "trigger without a signed observed_at: only the single-use check applies "
+                "(upgrade the arch-translucency producer; required from x402 0.17.0)"
+            )
+        elif now - observed > self._max_age or observed - now > _FUTURE_SKEW_SECONDS:
             logger.warning("trigger observed_at outside the accepted window; rejecting")
             return False
         self._seen = {k: exp for k, exp in self._seen.items() if exp > now}
@@ -192,12 +208,15 @@ class ArchTranslucencyAdapter:
             logger.warning("trigger already accepted once (replay); rejecting")
             return False
         order_key = (trigger.signer, trigger.slo)
-        last = self._latest.get(order_key)
-        if last is not None and observed <= last:
-            logger.warning("trigger not newer than the last accepted one; rejecting")
-            return False
+        if observed is not None:
+            last = self._latest.get(order_key)
+            # Strictly older is refused; an equal timestamp with different content is a
+            # second reading at second resolution, and the seen-set stops exact copies.
+            if last is not None and observed < last:
+                logger.warning("trigger older than the last accepted one; rejecting")
+                return False
+            self._latest[order_key] = observed
         self._seen[seen_key] = now + self._max_age + _FUTURE_SKEW_SECONDS
-        self._latest[order_key] = observed
         return True
 
     def build_trigger_strict(self, envelope: Mapping[str, object]) -> SLOTrigger:

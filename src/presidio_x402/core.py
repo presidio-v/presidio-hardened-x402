@@ -327,7 +327,15 @@ class ScreeningPipeline:
         (F-03, 2026-06-03).
         """
         self._policy.refund(resource_url=resource_url, amount_usd=amount_usd)
-        self._replay.release(fingerprint)
+        self._release_fingerprint(fingerprint)
+
+    def _release_fingerprint(self, fingerprint: str) -> None:
+        """Release a replay slot; a store error is logged, never raised, so it cannot
+        replace the exception (or the cancellation) that caused the rollback."""
+        try:
+            self._replay.release(fingerprint)
+        except Exception:
+            logger.exception("replay fingerprint release failed during rollback")
 
     def _enforce_request_cap(
         self, details: PaymentDetails, amount_usd: float, max_amount_usd: float | None
@@ -653,7 +661,7 @@ class ScreeningPipeline:
         except BaseException:
             self._policy.refund(resource_url=policy_url, amount_usd=amount_usd)
             if recorded:
-                self._replay.release(fingerprint)
+                self._release_fingerprint(fingerprint)
             raise
 
         return details, fingerprint

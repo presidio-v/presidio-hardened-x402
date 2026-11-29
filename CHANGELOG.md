@@ -97,12 +97,17 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Signed-but-failed capacity payments count toward the SLO caps** (2026-11-29 N4). The new
   per-request `on_payment_signed=` callback reports the signed amount before the paid retry;
   `X402CapacityProvider` uses it, and `SLOPaymentBroker` charges the SLO ledger, cooldown and
-  escalation for an unconfirmed payment (`SLO_PAYMENT_UNCONFIRMED`, decision `"unconfirmed"`).
-- **SLO triggers must be fresh, single-use and ordered** (2026-11-29 N5). `ArchTranslucencyAdapter`
-  refuses a trigger without a timezone-aware `observed_at`, older than
-  `max_trigger_age_seconds` (default 900) or more than 60 s in the future, one it already
-  accepted, and one not newer than the last accepted trigger for the same signer and SLO
-  (healthy ones included, so a replay cannot reset escalation). `None` turns this off.
+  escalation for an unconfirmed payment (`SLO_PAYMENT_UNCONFIRMED`, decision `"unconfirmed"`),
+  also when the purchase is cancelled after signing.
+- **SLO triggers are single-use, and fresh and ordered when timed** (2026-11-29 N5).
+  `ArchTranslucencyAdapter` accepts each verified (signer, content) once within
+  `max_trigger_age_seconds` (default 900). When the signed content carries a timezone-aware
+  `observed_at`, the trigger must also be within that age, at most 60 s in the future, and not
+  older than the last accepted trigger for the same signer and SLO (healthy ones included, so a
+  replay cannot reset escalation). The arch-translucency producer does not sign `observed_at`
+  yet, so in 0.16.x a trigger without it gets only the single-use check and a warning;
+  `require_observed_at=True` refuses it, and that becomes the default in 0.17.0.
+  `max_trigger_age_seconds=None` turns the checks off. The replay state is per instance.
 - **Offer amounts must be plain decimals; pricing refusals are audited** (claims pass C05,
   2026-11-29). `maxAmountRequired` must match `[0-9]{1,30}(.[0-9]{1,18})?`: exponents, signs,
   whitespace, underscores and non-ASCII digits are refused at parse time, JSON ints are bounded

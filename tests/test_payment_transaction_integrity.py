@@ -113,13 +113,97 @@ def _spent(client: HardenedX402Client) -> float:
 # ---------------------------------------------------------------------------
 
 
+OTHER = "https://api.example.com/v1/other"
+
+
+async def _prior_payment(client: HardenedX402Client) -> None:
+    """A paid, same-amount entry on another URL: a double refund would remove it."""
+    other_offer = _offer().replace(URL, OTHER)
+    client._httpx = httpx.AsyncClient(transport=httpx.MockTransport(_Server(offer=other_offer)))
+    await client.get(OTHER)
+    assert _spent(client) == pytest.approx(0.01)
+
+
+@pytest.mark.asyncio
+async def test_rejections_refund_exactly_once() -> None:
+    """Review of PR 2: an empty ledger cannot tell one refund from two."""
+    for fail_on in ("PAYMENT_SIGNED",):
+        audit = _Audit()
+        client = _client(_Server(), audit)
+        await _prior_payment(client)
+        audit.fail_on = fail_on
+        client._httpx = httpx.AsyncClient(transport=httpx.MockTransport(_Server()))
+        with pytest.raises(X402PaymentError):
+            await client.get(URL)
+        assert _spent(client) == pytest.approx(0.01)
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_signer_failure_refunds_exactly_once() -> None:
+    async def failing(details: PaymentDetails) -> PaymentResponse:
+        raise RuntimeError("SECRETKEY in the message")
+
+    client = _client(_Server(), payment_signer=_sign)
+    await _prior_payment(client)
+    client._signer = failing
+    client._httpx = httpx.AsyncClient(transport=httpx.MockTransport(_Server()))
+    with pytest.raises(X402PaymentError) as exc_info:
+        await client.get(URL)
+    assert _spent(client) == pytest.approx(0.01)
+    assert exc_info.value.__cause__ is None
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_signer_exception_does_not_leak_when_the_audit_write_fails() -> None:
+    """Review of PR 2: OSError from the writer carried the signer exception as __context__."""
+
+    async def failing(details: PaymentDetails) -> PaymentResponse:
+        raise RuntimeError("SECRETKEY")
+
+    client = _client(_Server(), _Audit(fail_on="PAYMENT_ERROR"), payment_signer=failing)
+    with pytest.raises(X402PaymentError) as exc_info:
+        await client.get(URL)
+    assert exc_info.value.__suppress_context__ is True
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_release_error_does_not_mask_the_original_exception(monkeypatch) -> None:
+    async def failing(details: PaymentDetails) -> PaymentResponse:
+        raise RuntimeError("signer down")
+
+    client = _client(_Server(), payment_signer=failing)
+
+    def boom(_fp: str) -> None:
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(client._replay, "release", boom)
+    with pytest.raises(X402PaymentError, match="signing failed"):
+        await client.get(URL)
+    assert _spent(client) == 0.0
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_failed_payment_signed_write_releases_the_fingerprint() -> None:
+    audit = _Audit(fail_on="PAYMENT_SIGNED")
+    client = _client(_Server(), audit)
+    with pytest.raises(X402PaymentError):
+        await client.get(URL)
+    audit.fail_on = None
+    assert (await client.get(URL)).status_code == 200
+    await client.aclose()
+
+
 @pytest.mark.asyncio
 async def test_replay_rejection_refunds_and_keeps_blocking() -> None:
     audit = _Audit()
     client = _client(_Server(), audit)
     await client.get(URL)
     assert _spent(client) == pytest.approx(0.01)
-    for _ in range(2):  # the second and third duplicates are both blocked
+    for _ in range(2):  # the second and third duplicates are both blocked; one entry stays
         with pytest.raises(ReplayDetectedError):
             await client.get(URL)
         assert _spent(client) == pytest.approx(0.01)
@@ -286,13 +370,64 @@ async def test_signed_but_failed_capacity_payment_counts_toward_slo_caps(paid) -
     await client.aclose()
 
 
-@pytest.mark.parametrize(
-    "observed_at", [None, "2026-01-01T00:00:00", "not a date", _iso(-3600), _iso(600)]
-)
-def test_missing_naive_bad_stale_or_future_trigger_is_refused(observed_at) -> None:
+@pytest.mark.asyncio
+async def test_cancellation_after_signing_still_charges_the_slo_caps() -> None:
+    """Review of PR 2: a CancelledError during the paid retry skipped the SLO ledger."""
+    stalled = asyncio.Event()
+
+    async def stall_transport(request: httpx.Request) -> httpx.Response:
+        if "X-PAYMENT" not in request.headers:
+            return httpx.Response(402, headers={"X-PAYMENT": _offer("0.03")})
+        stalled.set()
+        await asyncio.sleep(10)
+        return httpx.Response(200)
+
+    client = _client(None, policy={"daily_limit_usd": 5.0})
+    client._httpx = httpx.AsyncClient(transport=httpx.MockTransport(stall_transport))
+    broker = SLOPaymentBroker(
+        client,
+        slo_policy=SLOPaymentPolicy(cooldown_seconds=300, max_daily_slo_usd=0.05),
+        provider=X402CapacityProvider("cap", URL, client),
+        base_event_usd=0.05,
+    )
+    trigger = _trigger_adapter().build_trigger_strict(_envelope(_iso()))
+    task = asyncio.create_task(broker.handle_trigger(trigger))
+    await stalled.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert broker._slo_ledger.total() == pytest.approx(0.03)
+    assert broker.consecutive_degradations == 1
+    await client.aclose()
+
+
+@pytest.mark.parametrize("observed_at", [_iso(-3600), _iso(600)], ids=["stale", "future"])
+def test_stale_or_future_trigger_is_refused(observed_at) -> None:
     adapter = _trigger_adapter()
     assert adapter.build_triggers(_envelope(observed_at)) == []
     assert adapter.rejected == 1
+
+
+@pytest.mark.parametrize("observed_at", [None, "2026-01-01T00:00:00", "not a date"])
+def test_unusable_observed_at_is_refused_when_required(observed_at) -> None:
+    adapter = _trigger_adapter(require_observed_at=True)
+    assert adapter.build_triggers(_envelope(observed_at)) == []
+
+
+def test_unsigned_observed_at_is_accepted_once_during_the_grace_period(caplog) -> None:
+    """Review of PR 2: arch-translucency does not sign observed_at yet (0.16.x grace)."""
+    adapter = _trigger_adapter()
+    env = _envelope(None)
+    assert len(adapter.build_triggers(env)) == 1
+    assert "observed_at" in caplog.text
+    assert adapter.build_triggers(env) == []  # the single-use check still applies
+
+
+def test_two_readings_with_the_same_timestamp_are_both_accepted() -> None:
+    adapter = _trigger_adapter()
+    ts = _iso()
+    assert len(adapter.build_triggers(_envelope(ts, value=420))) == 1
+    assert len(adapter.build_triggers(_envelope(ts, value=430))) == 1
 
 
 def test_replayed_envelope_is_refused() -> None:
@@ -334,7 +469,7 @@ def test_clock_is_injectable() -> None:
 def test_amount_grammar_refuses_non_plain_decimals(amount: str) -> None:
     with pytest.raises(X402PaymentError, match="maxAmountRequired") as exc_info:
         parse_402_header(_offer(amount))
-    assert amount.strip() not in str(exc_info.value) or amount.strip() in ("1", "")
+    assert "plain decimal" in str(exc_info.value)  # fixed text, never the value
 
 
 @pytest.mark.parametrize(

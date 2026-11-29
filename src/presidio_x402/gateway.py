@@ -551,14 +551,9 @@ class HardenedX402Client:
             return response
         except Exception as exc:
             safe_msg, _ = self._pii_filter.scan_and_redact(safe_exc_message(exc))
-            self._audit.emit(
-                "PAYMENT_ERROR",
-                resource_url=details.resource_url,
-                amount_usd=paid_usd,
-                network=details.network,
-                outcome="blocked",
-                error_message=safe_msg,
-            )
+            # Best-effort: a failing writer must not replace the sanitised error with
+            # one whose __context__ carries the signer's exception (F-07).
+            self._emit_best_effort(details, paid_usd, "blocked", safe_msg)
             # Drop the cause (F-07, 2026-06-03): a wallet/signer SDK exception can
             # carry key material, mnemonics, or raw payloads in its message and
             # traceback. The truncated+redacted message is in the audit record.

@@ -25,6 +25,7 @@ Every decision emits an audit event (``SLO_PAYMENT_TRIGGERED`` / ``SLO_PAYMENT_B
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import time
 from dataclasses import dataclass
@@ -81,6 +82,13 @@ class CapacityProvider(Protocol):
         raise NotImplementedError
 
 
+# Signed amounts of the purchase in flight, so the broker can charge them even when
+# the purchase is cancelled after signing (a CancelledError carries no receipt).
+_SIGNED_SINK: contextvars.ContextVar[list[float] | None] = contextvars.ContextVar(
+    "presidio_x402_slo_signed", default=None
+)
+
+
 class X402CapacityProvider:
     """Default provider: pays an x402 capacity-upgrade endpoint via the wrapped client.
 
@@ -108,12 +116,19 @@ class X402CapacityProvider:
         # is sent, so a payment that fails afterwards (an error status or a transport
         # failure) is still reported with what was signed (2026-11-29 audit N4).
         signed: list[float] = []
+        sink = _SIGNED_SINK.get()
+
+        def _on_signed(usd: float) -> None:
+            signed.append(usd)
+            if sink is not None:
+                sink.append(usd)
+
         try:
             resp = await self._client.post(
                 self._endpoint,
                 json=payload,
                 max_amount_usd=max_usd,
-                on_payment_signed=signed.append,
+                on_payment_signed=_on_signed,
             )
         except PolicyViolationError:
             raise
@@ -209,41 +224,71 @@ class SLOPaymentBroker:
                 if self._slo_ledger.would_exceed(amount_dec, cap):
                     return self._blocked(trigger, "daily SLO cap reached", amount)
 
-            try:
-                receipt = await self._provider.purchase_upgrade(trigger, max_usd=amount)
-            except PolicyViolationError as exc:
-                return self._blocked(trigger, f"client policy blocked: {exc}", amount)
-            except Exception as exc:  # provider/network failure → no payment recorded
-                logger.exception("capacity provider failed")
-                return self._blocked(trigger, f"provider error: {exc}", amount)
+            receipt_or_decision = await self._purchase(trigger, amount, now)
+            if isinstance(receipt_or_decision, SLOPaymentDecision):
+                return receipt_or_decision
+            return self._settle(trigger, receipt_or_decision, amount, now)
 
-            charged = receipt.amount_usd
-            if not receipt.ok:
-                if charged <= 0:
-                    return self._blocked(trigger, f"provider declined: {receipt.detail}", amount)
-                # Signed but not confirmed: the payment may have settled, so it counts
-                # toward the cooldown and the daily SLO cap like a confirmed one.
-                self._charge(charged, now)
+    async def _purchase(
+        self, trigger: SLOTrigger, amount: float, now: float
+    ) -> UpgradeReceipt | SLOPaymentDecision:
+        """Buy the upgrade; a failure becomes a blocked decision, a cancellation is
+        charged if the payment was already signed (2026-11-29 N4) and re-raised."""
+        signed: list[float] = []
+        token = _SIGNED_SINK.set(signed)
+        try:
+            return await self._provider.purchase_upgrade(trigger, max_usd=amount)
+        except PolicyViolationError as exc:
+            return self._blocked(trigger, f"client policy blocked: {exc}", amount)
+        except Exception as exc:  # provider/network failure → no payment recorded
+            logger.exception("capacity provider failed")
+            return self._blocked(trigger, f"provider error: {exc}", amount)
+        except BaseException:
+            if signed:
+                # Cancelled after signing: the payment may have settled, so it
+                # still counts toward the cooldown and the daily SLO cap.
+                self._charge(signed[-1], now)
                 self._emit(
                     "SLO_PAYMENT_UNCONFIRMED",
                     trigger,
-                    charged,
+                    signed[-1],
                     "unconfirmed",
-                    error=receipt.detail,
+                    error="cancelled after signing",
                 )
-                return SLOPaymentDecision("unconfirmed", receipt.detail, charged, receipt)
+            raise
+        finally:
+            _SIGNED_SINK.reset(token)
 
+    def _settle(
+        self, trigger: SLOTrigger, receipt: UpgradeReceipt, amount: float, now: float
+    ) -> SLOPaymentDecision:
+        charged = receipt.amount_usd
+        if not receipt.ok:
+            if charged <= 0:
+                return self._blocked(trigger, f"provider declined: {receipt.detail}", amount)
+            # Signed but not confirmed: the payment may have settled, so it counts
+            # toward the cooldown and the daily SLO cap like a confirmed one.
             self._charge(charged, now)
-            self._emit("SLO_PAYMENT_TRIGGERED", trigger, charged, "allowed")
-            logger.info(
-                "SLO payment: %s degraded (%d>%d) → $%.4f via %s",
-                trigger.slo,
-                trigger.value,
-                trigger.threshold,
+            self._emit(
+                "SLO_PAYMENT_UNCONFIRMED",
+                trigger,
                 charged,
-                receipt.provider,
+                "unconfirmed",
+                error=receipt.detail,
             )
-            return SLOPaymentDecision("paid", "ok", charged, receipt)
+            return SLOPaymentDecision("unconfirmed", receipt.detail, charged, receipt)
+
+        self._charge(charged, now)
+        self._emit("SLO_PAYMENT_TRIGGERED", trigger, charged, "allowed")
+        logger.info(
+            "SLO payment: %s degraded (%d>%d) → $%.4f via %s",
+            trigger.slo,
+            trigger.value,
+            trigger.threshold,
+            charged,
+            receipt.provider,
+        )
+        return SLOPaymentDecision("paid", "ok", charged, receipt)
 
     def _charge(self, charged: float, now: float) -> None:
         self._slo_ledger.record(_decimal_usd(charged, "charged_usd"))
