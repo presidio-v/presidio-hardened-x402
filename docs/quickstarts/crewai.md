@@ -5,7 +5,7 @@ Let CrewAI agents purchase x402-gated resources under centrally enforced spendin
 ## Install
 
 ```bash
-pip install "presidio-hardened-x402>=0.5,<0.6"
+pip install "presidio-hardened-x402>=0.15,<0.16"
 # Install CrewAI separately only after your own dependency audit/risk acceptance.
 pip install "crewai>=1.14.7"
 ```
@@ -49,6 +49,23 @@ result = await crew.kickoff_async()
 - **One tool instance shared across agents** → one budget, one replay scope, one audit stream for the whole crew (the example above).
 - **One instance per agent** (distinct `agent_id`) → per-agent budgets and attributable audit trails; replay protection stays per-instance unless you set `PRESIDIO_X402_FINGERPRINT_KEY` and `redis_url` for cross-process scope.
 
+## Limits of the adapter (until 0.16.0)
+
+The tool passes the URL and HTTP method the model chooses straight to the client. It does not
+restrict the scheme, origin, private or link-local addresses, or the method, so content that steers
+the model (prompt injection) can make the agent host fetch any address it can reach, including cloud
+metadata and internal services, and read the response back. The constructor also does not forward
+`trusted_wallets`, `wallet_pinning`, `mpa_engine`, `capability_enforcer`, `decision_ref_emitter` or
+`httpx_client`, so those controls cannot be enabled for model-driven payments.
+
+Until the 0.16.0 fix (a prebuilt client, `allowed_origins`, address and method checks):
+
+- always set `policy` with `max_per_call_usd` and `daily_limit_usd`; without it no spending cap applies;
+- run the agent where outbound traffic is limited to the origins it should pay (egress proxy or firewall);
+- if you need the payee controls, call `HardenedX402Client` directly instead of through the tool.
+
+Tracked in the 2026-11-29 rotation audit (`adapters-llm-url-method-unvalidated-fetch-sink`).
+
 ## Production checklist
 
-Same as the [CDP quickstart](coinbase-cdp.md): chain/fingerprint env keys, version pin `>=0.5,<0.6`, `python -m presidio_x402.conformance` in CI.
+Same as the [CDP quickstart](coinbase-cdp.md): chain/fingerprint env keys, version pin `>=0.15,<0.16`, `python -m presidio_x402.conformance` in CI.

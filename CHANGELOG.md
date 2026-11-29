@@ -6,7 +6,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Nothing yet.
+### Documentation
+
+- The LangChain quickstart no longer says the agent cannot pay an unexpected wallet when
+  `trusted_wallets` is set: the adapter does not forward that option. Both adapter quickstarts
+  now state what the tools do not restrict (model-chosen URL and method, the payee controls) and
+  how to run them until the 0.16.0 fix, and pin the current `>=0.15,<0.16` line.
 
 ## [0.15.1] — 2026-11-29
 
