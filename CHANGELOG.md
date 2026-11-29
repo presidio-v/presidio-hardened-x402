@@ -6,6 +6,13 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.15.1] — 2026-11-29
+
+Security patch: the two medium findings of the 2026-11-01 audit (#166) and the offer-parser
+report of 2026-11-20 (#171). Additive API only (`max_amount_usd=`, `PaymentDetails.asset`).
+
 ### Security
 
 - **Payment offers are bound to the requested URL.** The wallet allowlist, pay-to pinning,
