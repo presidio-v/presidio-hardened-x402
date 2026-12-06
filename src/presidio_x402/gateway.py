@@ -69,7 +69,7 @@ from .core import (
     safe_exc_message,
 )
 from .exceptions import X402PaymentError
-from .pii_filter import PIIFilter
+from .pii_filter import _REGEX_ENTITY_NAMES, PIIFilter
 from .policy_engine import PolicyConfig, PolicyEngine
 from .replay_guard import ReplayGuard
 from .wallet_pin import WalletPinStore
@@ -286,6 +286,15 @@ class HardenedX402Client:
             raise ValueError("remote_screening=True requires a screening_client instance")
         self._signer = payment_signer
         self._pii_filter = PIIFilter(mode=pii_mode, entities=pii_entities)
+        if self._pii_filter.unsupported_entities and not remote_screening:
+            # Local regex screening would silently skip these, so names would leave
+            # the process unredacted. Fail closed at construction instead.
+            unsupported = sorted(self._pii_filter.unsupported_entities)
+            supported = ", ".join(sorted(_REGEX_ENTITY_NAMES))
+            raise ValueError(
+                f"pii_entities {unsupported} need pii_mode='nlp' (or remote_screening=True); "
+                f"regex mode detects only {supported}"
+            )
         self._pii_entities = pii_entities
         self._pii_action = pii_action
         self._screening_client = screening_client

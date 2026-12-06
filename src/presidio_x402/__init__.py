@@ -19,7 +19,7 @@ Usage::
     client = HardenedX402Client(
         payment_signer=my_signer,
         policy={"max_per_call_usd": 0.10, "daily_limit_usd": 5.0},
-        pii_entities=["EMAIL_ADDRESS", "PERSON", "US_SSN"],
+        pii_entities=["EMAIL_ADDRESS", "US_SSN"],  # PERSON needs pii_mode="nlp"
     )
     response = await client.get("https://api.example.com/resource")
 """

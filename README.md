@@ -116,7 +116,7 @@ client = HardenedX402Client(
         "per_endpoint": {"https://api.example.com": 1.0},
     },
     pii_action="redact",          # redact | block | warn
-    pii_entities=["EMAIL_ADDRESS", "PERSON", "US_SSN", "CREDIT_CARD"],
+    pii_entities=["EMAIL_ADDRESS", "US_SSN", "CREDIT_CARD"],  # names need pii_mode="nlp"
     replay_ttl=300,               # seconds
 )
 
@@ -191,7 +191,8 @@ Two bounds are deliberate rather than accidental, and worth knowing:
   payment path.
 - **`regex` mode detects structural PII only** — emails, SSNs, credit cards,
   phone numbers, IBANs, IP addresses. Names, organisations, and locations need
-  `mode="nlp"`.
+  `mode="nlp"`. Asking regex mode for one of them (e.g. `PERSON`) is an error when
+  the client screens locally, and a warning with `remote_screening=True`.
 
 Detection gaps are measured, not assumed: `experiments/surface_form_probe.py`
 reports the current numbers, and the entity-level results are in
@@ -252,8 +253,11 @@ client = HardenedX402Client(payment_signer=signer, mpa_engine=mpa)
 ```
 
 Approval endpoints receive a POST with payment details and must return `{"approved": true}`.
-For machine-to-machine approvals, use `mode="crypto"` with HMAC-SHA256 countersignatures
-and pass them via `mpa_signatures={"approver_id": "hex_sig", ...}` in the request kwargs.
+For machine-to-machine approvals, use `mode="crypto"` with HMAC-SHA256 countersignatures.
+Each approver produces one with `build_countersignature(secret, details, amount_usd)`,
+which returns `"<unix_ts>:<hmac_hex>"`; a bare hex digest is rejected, as is a
+countersignature older than `max_signature_age_seconds` (default 300). Pass them via
+`mpa_signatures={"alice": sig_a, "bob": sig_b}` in the request kwargs.
 
 ---
 
@@ -293,16 +297,6 @@ agent_id         = "my-agent"
 
 [per_endpoint]
 "https://premium-api.io" = 0.50
-
-[mpa]
-threshold       = 2
-min_amount_usd  = 1.00
-timeout_seconds = 30
-
-[[mpa.approvers]]
-approver_id = "alice"
-mode        = "webhook"
-webhook_url = "https://approvals.internal/alice"
 ```
 
 ```python
@@ -311,6 +305,12 @@ from presidio_x402.x402_policy_schema import load_policy_file
 policy = load_policy_file("policy.toml")
 client = HardenedX402Client(payment_signer=signer, policy=policy)
 ```
+
+The schema also accepts an `[mpa]` section, but `load_policy_file` only validates it:
+the returned policy carries no multi-party authorization, and the loader logs a
+warning when the section is present. Build an `MPAEngine` in code (see
+[Multi-Party Authorization](#multi-party-authorization-v030)) and pass
+`mpa_engine=` to the client.
 
 ---
 
@@ -400,13 +400,20 @@ MCRI #001 window saw 73 endpoints change price; a cached quote is not a contract
 
 ## Kubernetes Deployment (v0.3.0)
 
-Deploy as a sidecar using the bundled Helm chart:
+The bundled Helm chart deploys a **health and metrics sidecar** (`docker/sidecar_app.py`:
+`/health`, `/version`, `/metrics`). It does not screen or block payments: PII redaction,
+spending limits, replay detection and MPA are enforced by `HardenedX402Client` inside
+the agent process. The `x402.*` values are only passed to the sidecar as environment
+variables and reported by `/health`.
+
+No container image is published. Build `docker/Dockerfile`, push it to your registry,
+and set the image explicitly (the chart refuses to render without `image.tag`):
 
 ```bash
 helm install x402 ./helm \
+  --set image.repository=registry.example.com/presidio-hardened-x402 \
+  --set image.tag=0.15.1 \
   --set x402.agentId=my-agent \
-  --set x402.maxPerCallUsd=0.10 \
-  --set x402.dailyLimitUsd=5.00 \
   --set serviceMonitor.enabled=true
 ```
 

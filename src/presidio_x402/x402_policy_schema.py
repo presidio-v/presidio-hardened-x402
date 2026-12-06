@@ -56,10 +56,13 @@ Example TOML policy file::
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
 from .policy_engine import PolicyConfig
+
+logger = logging.getLogger(__name__)
 
 _SCHEMA: dict | None = None
 
@@ -169,5 +172,11 @@ def load_policy_file(path: str | Path) -> PolicyConfig:
 
     validate_policy(data)
     # Strip MPA config before constructing PolicyConfig (handled separately via MPAEngine)
+    if "mpa" in data:
+        logger.warning(
+            "policy file %s has an [mpa] section: it is validated but NOT enforced. "
+            "Build an MPAEngine and pass mpa_engine= to HardenedX402Client.",
+            path.name,
+        )
     policy_data = {k: v for k, v in data.items() if k != "mpa"}
     return PolicyConfig.from_dict(policy_data)

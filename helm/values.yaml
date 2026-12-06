@@ -3,16 +3,18 @@
 
 replicaCount: 1
 
+# No image is published: build docker/Dockerfile, push it, and set both values.
 image:
   repository: ghcr.io/presidio-v/presidio-hardened-x402
-  tag: "0.3.0"
+  tag: ""   # required; rendering fails while empty
   pullPolicy: IfNotPresent
 
 service:
   type: ClusterIP
   port: 8080
 
-# x402 security middleware configuration
+# Passed to the sidecar as environment variables and reported by /health. The
+# sidecar does not enforce them: HardenedX402Client in the agent process does.
 x402:
   agentId: ""
   maxPerCallUsd: "0.10"
