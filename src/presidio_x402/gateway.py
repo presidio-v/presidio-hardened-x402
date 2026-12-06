@@ -386,10 +386,24 @@ class HardenedX402Client:
         # callers that authorise a specific spend, e.g. X402CapacityProvider.
         max_amount_usd: float | None = kwargs.pop("max_amount_usd", None)
 
+        # Key every control on the URL the client actually requests: a relative
+        # path on a base_url client resolves here, so it cannot reach the
+        # pipeline with an empty origin (11-29 audit N1). build_request, not
+        # resp.request.url: after a followed redirect the latter is the final
+        # URL, which would key controls on wherever the redirect pointed.
+        requested_url = str(self._httpx.build_request(method, url).url)
+
         resp = await self._httpx.request(method, url, **kwargs)
 
         if resp.status_code != self._binding.payment_required_status:
             return resp
+
+        self._refuse_cross_origin_redirect(resp, requested_url)
+        # Pay where the 402 came from: after a (same-origin, checked above)
+        # redirect that is the final URL, and the paid retry follows no redirect.
+        paid_url = resp.request.url if resp.history else url
+        if resp.history:
+            kwargs.pop("params", None)  # already part of the final URL
 
         offer = self._binding.payment_offer(resp.status_code, resp.headers)  # type: ignore[arg-type]
         if not offer:
@@ -429,7 +443,7 @@ class HardenedX402Client:
             details,
             mpa_signatures=mpa_signatures,
             raw_offer_hash=raw_offer_hash,
-            requested_url=str(url),
+            requested_url=requested_url,
             max_amount_usd=max_amount_usd,
             on_decision_ref=(
                 _decision_ref_collector(decision_refs)
@@ -448,7 +462,7 @@ class HardenedX402Client:
             # drain the accounting budget and block legitimate retries.
             self._pipeline.rollback(
                 # The policy ledger was keyed on the canonical requested URL.
-                resource_url=canonical_request_url(url),
+                resource_url=canonical_request_url(requested_url),
                 amount_usd=amount_to_usd(secure_details.amount, secure_details.currency),
                 fingerprint=fingerprint,
             )
@@ -473,7 +487,11 @@ class HardenedX402Client:
         headers = dict(kwargs.pop("headers", {}) or {})
         headers.update(self._binding.token_headers(payment_response.token))
         kwargs["headers"] = headers
-        resp = await self._httpx.request(method, url, **kwargs)
+        # Never follow a redirect with the payment header attached: httpx strips
+        # only Authorization on a cross-origin hop, so the token would travel to
+        # wherever the paid server points. A redirect response is returned as is.
+        kwargs["follow_redirects"] = False
+        resp = await self._httpx.request(method, paid_url, **kwargs)
 
         # Observational only, strictly after the paid response: capture the
         # settlement echo and correlate it with this payment's decision-ref.
@@ -494,6 +512,35 @@ class HardenedX402Client:
         if self._metrics:
             self._metrics.record_payment_allowed(paid_usd)
         return resp
+
+    def _refuse_cross_origin_redirect(self, resp: httpx.Response, requested_url: str) -> None:
+        """Refuse to pay when a followed redirect left the requested origin.
+
+        With ``follow_redirects=True`` a 402 can come from another origin than
+        the one the caller asked for (an open redirect on a trusted origin). The
+        offer would then pass the origin binding for the redirect target only if
+        controls were keyed on it; they are keyed on the requested URL, so the
+        payment is refused here instead of being signed for an origin the caller
+        never named.
+        """
+        if not resp.history:
+            return
+        expected = resource_origin(requested_url)
+        hops = [*resp.history, resp]
+        if all(resource_origin(str(r.request.url)) == expected for r in hops):
+            return
+        safe_url, _ = self._pii_filter.scan_and_redact(canonical_request_url(requested_url))
+        self._audit.emit(
+            "PAYMENT_ERROR",
+            resource_url=safe_url,
+            outcome="blocked",
+            error_message="payment required after a redirect to another origin",
+        )
+        if self._metrics:
+            self._metrics.record_payment_blocked("error", 0.0)
+        raise X402PaymentError(
+            "Payment required after a redirect to another origin; refusing to pay"
+        )
 
     # ------------------------------------------------------------------
     # Context manager support
