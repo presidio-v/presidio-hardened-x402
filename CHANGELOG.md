@@ -6,7 +6,32 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- **Regex mode no longer drops requested entities silently (#174).** `PERSON`, `LOCATION`
+  and other entities regex mode cannot detect were skipped without a warning, so names in
+  payment metadata left the process unredacted; the Quick Start itself requested `PERSON`
+  in regex mode. `PIIFilter` now exposes `unsupported_entities` and logs a warning, and
+  `HardenedX402Client` raises `ValueError` at construction when it screens locally in
+  regex mode with such an entity. With `remote_screening=True` it only warns.
+  **Breaking** for code that passed `PERSON` (or another NER entity) without
+  `pii_mode="nlp"`: that code was not redacting those entities; switch to
+  `pii_mode="nlp"` or drop the entity.
+
+### Changed
+
+- `load_policy_file` logs a warning when the file has an `[mpa]` section: it is validated
+  but not enforced; pass `mpa_engine=` to the client (#174).
+- The Helm chart refuses to render without `image.tag`. No image is published, and the old
+  default (`0.3.0`) pointed at nothing (#174).
+
 ### Documentation
+
+- README (#174): the Quick Start no longer requests `PERSON` in regex mode; the
+  policy-as-code example drops `[mpa]` and says how MPA is enforced; crypto-mode MPA
+  countersignatures are documented as `"<unix_ts>:<hmac_hex>"` from
+  `build_countersignature`; the Kubernetes section says the chart deploys a health and
+  metrics sidecar that enforces nothing, and that the image must be built.
 
 - The LangChain quickstart no longer says the agent cannot pay an unexpected wallet when
   `trusted_wallets` is set: the adapter does not forward that option. Both adapter quickstarts

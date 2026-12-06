@@ -466,6 +466,8 @@ _PROVISIONING_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 
 # Lookup pool for opt-in selection: structural defaults + provisioning entities.
 _ALL_PATTERNS: list[tuple[str, re.Pattern[str]]] = _REGEX_PATTERNS + _PROVISIONING_PATTERNS
+#: Every entity name regex mode can detect.
+_REGEX_ENTITY_NAMES: frozenset[str] = frozenset(name for name, _ in _ALL_PATTERNS)
 
 # Confidence assigned to our structural pattern recognizers when they augment the
 # spaCy NER in NLP mode. High, because these are validated structural patterns —
@@ -514,6 +516,18 @@ class PIIFilter:
     ) -> None:
         self.mode = mode
         self.entities = set(entities) if entities is not None else None
+        #: Requested entities this filter cannot detect (regex mode only): names,
+        #: organisations and locations need ``mode="nlp"``. Never silently dropped:
+        #: the constructor warns, and the client refuses them when it screens locally.
+        self.unsupported_entities: frozenset[str] = frozenset()
+        if mode == "regex" and self.entities is not None:
+            self.unsupported_entities = frozenset(self.entities - _REGEX_ENTITY_NAMES)
+            if self.unsupported_entities:
+                logger.warning(
+                    "PIIFilter regex mode cannot detect %s; these entities are NOT redacted. "
+                    "Use mode='nlp' for names, organisations and locations.",
+                    ", ".join(sorted(self.unsupported_entities)),
+                )
         self.redaction_template = redaction_template
         self.min_score = min_score
         self._analyzer = None
