@@ -61,6 +61,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Documentation
 
+- Round 2 of #174 (from the L4 audit of #175): the second agent-skill copy
+  (`.claude/skills/x402/SKILL.md`) no longer recommends `PERSON` in regex mode, which
+  raises since #175; the sidecar docstring, `docker/Dockerfile`, the chart description
+  and the `mpa` module docstring no longer describe enforcement the sidecar does not do
+  or bare-hex MPA signatures; README and `values.yaml` no longer say `/health` reports
+  the limit values (it reports only the agent id).
 - README (#174): the Quick Start no longer requests `PERSON` in regex mode; the
   policy-as-code example drops `[mpa]` and says how MPA is enforced; crypto-mode MPA
   countersignatures are documented as `"<unix_ts>:<hmac_hex>"` from

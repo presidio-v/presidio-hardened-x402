@@ -13,8 +13,8 @@ service:
   type: ClusterIP
   port: 8080
 
-# Passed to the sidecar as environment variables and reported by /health. The
-# sidecar does not enforce them: HardenedX402Client in the agent process does.
+# Passed to the sidecar as environment variables. It reads only agentId (reported
+# by /health) and enforces none of them: HardenedX402Client in the agent process does.
 x402:
   agentId: ""
   maxPerCallUsd: "0.10"

@@ -73,7 +73,7 @@ Before emitting code, collect:
 | `max_per_call_usd` | Risk budget per call (agent policy, team rule) | Ask — do not invent. Default of `0.10` is only safe for explicitly low-stakes agents. |
 | `daily_limit_usd` | 24-hour spend cap | Ask. Should be at most N × typical-day projected spend, with N ≤ 3. |
 | `per_endpoint` limits | Per-vendor spend controls | Optional — omit if not specified |
-| `pii_entities` | Expected PII categories in payment metadata (URLs, descriptions, reason fields) | Start with `["EMAIL_ADDRESS", "PERSON", "US_SSN", "CREDIT_CARD"]`; extend to match the domain |
+| `pii_entities` | Expected PII categories in payment metadata (URLs, descriptions, reason fields) | Start with `["EMAIL_ADDRESS", "US_SSN", "CREDIT_CARD"]`; names (`PERSON`) need `pii_mode="nlp"`, and requesting them in regex mode is an error |
 | `pii_action` | `redact` (default), `block` (strict), `warn` (audit-only) | Default to `redact` unless the user has a compliance requirement to block |
 | `agent_id` | Identifier embedded in audit events | Synthesise from the agent name if the user hasn't set one; state the choice in the plan |
 | `replay_ttl` | Seconds to remember request fingerprints | Default 300. Raise only if the downstream server tolerates long-duplicate windows. |
@@ -105,7 +105,7 @@ client = HardenedX402Client(
         "daily_limit_usd": 5.00,
         "per_endpoint": {"https://api.example.com": 1.00},
     },
-    pii_entities=["EMAIL_ADDRESS", "PERSON", "US_SSN", "CREDIT_CARD"],
+    pii_entities=["EMAIL_ADDRESS", "US_SSN", "CREDIT_CARD"],  # names need pii_mode="nlp"
     pii_action="redact",
     replay_ttl=300,
     agent_id="agent-prod-01",

@@ -5,11 +5,15 @@ Exposes:
   GET /metrics — Prometheus metrics (text/plain; version=0.0.4)
   GET /version — package version
 
+The sidecar enforces nothing: PII redaction, spending limits, replay detection
+and MPA run in HardenedX402Client inside the agent process.
+
 Environment variables:
-  X402_AGENT_ID          — agent identifier for audit events
-  X402_MAX_PER_CALL_USD  — per-call payment limit (USD)
-  X402_DAILY_LIMIT_USD   — daily aggregate spend limit (USD)
-  X402_REDIS_URL         — Redis URL for cross-process replay guard
+  X402_AGENT_ID          — agent identifier, reported by /health
+
+The Helm chart also sets X402_MAX_PER_CALL_USD, X402_DAILY_LIMIT_USD,
+X402_WINDOW_SECONDS, X402_PII_MODE, X402_PII_ACTION, X402_REPLAY_TTL,
+X402_REDIS_URL and the X402_MPA_* values; the sidecar does not read them.
 """
 
 from __future__ import annotations
