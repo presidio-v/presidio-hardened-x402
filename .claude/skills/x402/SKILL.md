@@ -269,7 +269,7 @@ If the envelope does not verify against the trust store, do not construct a manu
 
 When you swap in `HardenedX402Client`, emit a grounded line in the plan / PR / commit message:
 
-> `presidio-hardened-x402 v0.7.0`: replaced bare 402 handler. Controls added: PII redaction (`redact`, entities=[EMAIL, PERSON, SSN, CREDIT_CARD]); policy (per-call $0.10, daily $5.00); replay TTL 300s; trusted wallet allowlist for `api.example.com`; FileAuditWriter at `/var/log/agent/payments.jsonl`; agent_id=agent-prod-01. No MPA (payments are below $1). No remote screening (local regex filter). No SLO broker on this path.
+> `presidio-hardened-x402 v0.7.0`: replaced bare 402 handler. Controls added: PII redaction (`redact`, entities=[EMAIL, SSN, CREDIT_CARD]); policy (per-call $0.10, daily $5.00); replay TTL 300s; trusted wallet allowlist for `api.example.com`; FileAuditWriter at `/var/log/agent/payments.jsonl`; agent_id=agent-prod-01. No MPA (payments are below $1). No remote screening (local regex filter). No SLO broker on this path.
 
 Reviewers can diff this against the library's threat model (`SECURITY.md`) to confirm coverage.
 
