@@ -8,6 +8,34 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+- **LLM tool adapters bind model requests to approved destinations** (2026-11-29 audit, medium
+  `adapters-llm-url-method-unvalidated-fetch-sink`; 2026-11-01 low #7). `HardenedX402Tool` and
+  `HardenedX402CrewTool` check the model's URL and method before anything is sent: with the new
+  `allowed_origins=` only those origins are reached; without it only `https` URLs, through a
+  transport that resolves the host once, refuses non-public addresses and connects to the
+  checked address, with redirects and environment proxies off. `allowed_methods=` defaults to
+  `GET` and `POST`. Every `HardenedX402Client` option is now forwarded (`trusted_wallets`,
+  `wallet_pinning`, `mpa_engine`, `capability_enforcer`, `decision_ref_emitter`,
+  `httpx_client`, ...), or a prebuilt `client=` is used as is. A caller-supplied client without
+  `allowed_origins` must use `presidio_x402._netguard.GuardedTransport`. The guarded transport
+  keeps no connections alive (a pool keyed by IP would let one hostname's TLS connection carry
+  another's request) and resolves the IDNA host the `Host` header carries. Errors never echo
+  the URL.
+- **MPA webhook SSRF guard covers embedded IPv4 and more non-public ranges** (2026-11-01 low
+  #9). IPv4-mapped, IPv4-compatible, well-known NAT64 (`64:ff9b::/96`) and 6to4
+  addresses are judged by the embedded IPv4 address; multicast, reserved, site-local,
+  benchmarking (`198.18.0.0/15`), Teredo and local-use NAT64 (`64:ff9b:1::/48`) ranges are
+  refused, and zone indexes are stripped.
+  The predicate (`presidio_x402._netguard`) no longer relies on `is_global`, which reports
+  several of these as global.
+- **Relative URLs on a `base_url` client no longer skip the per-origin controls** (2026-11-29
+  audit N1). The client keys every control on the URL resolved against `base_url`; a requested
+  URL without an origin is refused, so two empty origins can no longer compare equal and bypass
+  `trusted_wallets` or the wallet pin.
+- **No payment after a redirect to another origin.** With a redirect-following `httpx_client`,
+  a 402 reached through a cross-origin redirect is refused (`PAYMENT_ERROR`) instead of being
+  signed, and the paid retry never follows a redirect, so the payment header cannot travel to
+  another origin; it goes to the URL that answered 402.
 - **Regex mode no longer drops requested entities silently (#174).** `PERSON`, `LOCATION`
   and other entities regex mode cannot detect were skipped without a warning, so names in
   payment metadata left the process unredacted; the Quick Start itself requested `PERSON`
@@ -20,6 +48,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Adapter construction is refused without a bound**: pass `allowed_origins=`, a prebuilt
+  `client=`, or a `policy` with `max_per_call_usd` or `daily_limit_usd`. Code that built a tool
+  with only a signer raises `ValueError`. `payment_signer` is optional when `client=` is given.
+- Adapter requests with a method other than `GET`/`POST` (unless allowed), a non-absolute URL,
+  or, without `allowed_origins`, an `http://` URL or a non-public address raise
+  `X402PaymentError` before any request is sent.
 - `load_policy_file` logs a warning when the file has an `[mpa]` section: it is validated
   but not enforced; pass `mpa_engine=` to the client (#174).
 - The Helm chart refuses to render without `image.tag`. No image is published, and the old
@@ -32,7 +66,6 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   countersignatures are documented as `"<unix_ts>:<hmac_hex>"` from
   `build_countersignature`; the Kubernetes section says the chart deploys a health and
   metrics sidecar that enforces nothing, and that the image must be built.
-
 - The LangChain quickstart no longer says the agent cannot pay an unexpected wallet when
   `trusted_wallets` is set: the adapter does not forward that option. Both adapter quickstarts
   now state what the tools do not restrict (model-chosen URL and method, the payee controls) and

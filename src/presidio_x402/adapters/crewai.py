@@ -15,9 +15,14 @@ Usage::
 
     tool = HardenedX402CrewTool(
         payment_signer=my_signer,
+        allowed_origins=["https://api.example.com"],
         policy={"max_per_call_usd": 0.05, "daily_limit_usd": 2.0},
         agent_id="crew-agent-1",
     )
+
+Construction is refused unless ``client=``, ``allowed_origins=`` or a policy
+with ``max_per_call_usd``/``daily_limit_usd`` bounds what the model can do. The
+model's URL and method are checked first (see :mod:`presidio_x402.adapters._guard`).
 
     # Use in any CrewAI agent:
     agent = Agent(role="researcher", tools=[tool], ...)
@@ -28,10 +33,13 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any
 
-from ..gateway import HardenedX402Client
+from ._guard import AdapterCore, split_client_options
 
 if TYPE_CHECKING:
-    from .._types import AuditWriter, PaymentSigner
+    from collections.abc import Iterable
+
+    from .._types import PaymentSigner
+    from ..gateway import HardenedX402Client
 
 try:  # pragma: no cover
     from crewai.tools import BaseTool as CrewBaseTool
@@ -60,6 +68,7 @@ try:  # pragma: no cover
         )
         args_schema: type[BaseModel] = _X402Input
 
+        _core: AdapterCore
         _client: HardenedX402Client
 
         class Config:
@@ -67,34 +76,24 @@ try:  # pragma: no cover
 
         def __init__(
             self,
-            payment_signer: PaymentSigner | Any,
+            payment_signer: PaymentSigner | Any = None,
             *,
-            policy: dict | None = None,
-            pii_mode: str = "regex",
-            pii_entities: list[str] | None = None,
-            pii_action: str = "redact",
-            replay_ttl: int = 300,
-            redis_url: str | None = None,
-            audit_writer: AuditWriter | None = None,
-            agent_id: str | None = None,
+            client: HardenedX402Client | None = None,
+            allowed_origins: Iterable[str] | None = None,
+            allowed_methods: Iterable[str] | None = None,
             **kwargs: Any,
         ) -> None:
-            super().__init__(**kwargs)
-            object.__setattr__(
-                self,
-                "_client",
-                HardenedX402Client(
-                    payment_signer=payment_signer,
-                    policy=policy,
-                    pii_mode=pii_mode,
-                    pii_entities=pii_entities,
-                    pii_action=pii_action,
-                    replay_ttl=replay_ttl,
-                    redis_url=redis_url,
-                    audit_writer=audit_writer,
-                    agent_id=agent_id,
-                ),
+            client_options, tool_options = split_client_options(kwargs)
+            super().__init__(**tool_options)
+            core = AdapterCore(
+                payment_signer,
+                client=client,
+                allowed_origins=allowed_origins,
+                allowed_methods=allowed_methods,
+                client_options=client_options,
             )
+            object.__setattr__(self, "_core", core)
+            object.__setattr__(self, "_client", core.client)
 
         def _run(self, url: str, method: str = "GET") -> str:
             """Fetch *url* via x402 payment (synchronous wrapper for async client)."""
@@ -103,17 +102,15 @@ try:  # pragma: no cover
             except RuntimeError:
                 loop = None
 
-            coro = self._client._request(method.upper(), url)
+            coro = self._core.fetch(url, method)
             if loop and loop.is_running():
                 # Running inside an event loop (e.g., Jupyter, async CrewAI runner)
                 import concurrent.futures
 
                 with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
                     future = executor.submit(asyncio.run, coro)
-                    response = future.result()
-            else:
-                response = asyncio.run(coro)
-            return response.text
+                    return future.result()
+            return asyncio.run(coro)
 
 except ImportError:
 
