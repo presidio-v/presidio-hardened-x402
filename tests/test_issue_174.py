@@ -71,6 +71,16 @@ def test_client_allows_person_with_remote_screening() -> None:
     assert client is not None
 
 
+@pytest.mark.parametrize("skill", [".claude/skills/x402/SKILL.md", ".cursor/skills/x402/SKILL.md"])
+def test_skill_example_constructs(skill: str) -> None:
+    # Round 2 of #174: the agent skill ships in two copies; both examples must build.
+    text = (ROOT / skill).read_text(encoding="utf-8")
+    lists = re.findall(r"pii_entities=(\[[^\]]*\])", text)
+    assert lists, f"no pii_entities example in {skill}"
+    for literal in lists:
+        _client(pii_entities=eval(literal))  # noqa: S307 - list literal from our own docs
+
+
 def test_readme_quick_start_constructs() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     block = readme.split("### After (presidio-hardened-x402)", 1)[1]

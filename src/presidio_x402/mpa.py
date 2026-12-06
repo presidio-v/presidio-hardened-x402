@@ -11,10 +11,11 @@ Two approval modes are supported:
   within the configured timeout.
 
 - **crypto**: Each approver pre-computes an HMAC-SHA256 countersignature over
-  the canonical payment fingerprint using a shared secret. The caller provides
-  the collected signatures as ``dict[approver_id, hex_signature]``. The engine
-  verifies each signature against the configured shared secret and counts valid
-  ones.
+  the canonical payment fingerprint using a shared secret, with
+  :func:`build_countersignature`. The caller provides the collected signatures as
+  ``dict[approver_id, "<unix_ts>:<hmac_hex>"]``; a bare hex digest is rejected.
+  The engine verifies each signature against the configured shared secret and
+  its timestamp against ``max_signature_age_seconds``, and counts valid ones.
 
 Usage (webhook mode)::
 

@@ -403,8 +403,8 @@ MCRI #001 window saw 73 endpoints change price; a cached quote is not a contract
 The bundled Helm chart deploys a **health and metrics sidecar** (`docker/sidecar_app.py`:
 `/health`, `/version`, `/metrics`). It does not screen or block payments: PII redaction,
 spending limits, replay detection and MPA are enforced by `HardenedX402Client` inside
-the agent process. The `x402.*` values are only passed to the sidecar as environment
-variables and reported by `/health`.
+the agent process. The `x402.*` values are passed to the sidecar as environment
+variables, which it does not read; `/health` reports only `x402.agentId`.
 
 No container image is published. Build `docker/Dockerfile`, push it to your registry,
 and set the image explicitly (the chart refuses to render without `image.tag`):

@@ -1,15 +1,15 @@
 # presidio-hardened-x402 sidecar container
-# Exposes a health endpoint and Prometheus /metrics for the security controls.
+# Exposes /health, /version and Prometheus /metrics. It enforces no controls:
+# those run in HardenedX402Client inside the agent process. No image is
+# published; build and push your own.
 #
 # Build:
-#   docker build -f docker/Dockerfile -t ghcr.io/presidio-v/presidio-hardened-x402:0.3.0 .
+#   docker build -f docker/Dockerfile -t registry.example.com/presidio-hardened-x402:<version> .
 #
 # Run:
 #   docker run -p 8080:8080 \
 #     -e X402_AGENT_ID=my-agent \
-#     -e X402_MAX_PER_CALL_USD=0.10 \
-#     -e X402_DAILY_LIMIT_USD=5.0 \
-#     ghcr.io/presidio-v/presidio-hardened-x402:0.3.0
+#     registry.example.com/presidio-hardened-x402:<version>
 
 # ── Stage 1: build ─────────────────────────────────────────────────────────
 # Resolved 2026-06-21: python:3.12-slim -> sha256:d764629ce0ddd8c71fd371e9901efb324a95789d2315a47db7e4d27e78f1b0e9

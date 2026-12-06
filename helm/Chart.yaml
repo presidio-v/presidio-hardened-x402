@@ -1,9 +1,9 @@
 apiVersion: v2
 name: presidio-hardened-x402
 description: |
-  Kubernetes sidecar for presidio-hardened-x402 — security middleware for x402
-  agentic payments. Enforces PII redaction, spending policy, replay detection, and
-  multi-party authorization before payment execution.
+  Health and metrics sidecar for presidio-hardened-x402. It enforces nothing:
+  PII redaction, spending policy, replay detection and multi-party authorization
+  run in HardenedX402Client inside the agent process.
 type: application
 version: 0.3.0
 appVersion: "0.3.0"
