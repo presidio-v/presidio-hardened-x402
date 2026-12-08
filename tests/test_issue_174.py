@@ -81,6 +81,15 @@ def test_skill_example_constructs(skill: str) -> None:
         _client(pii_entities=eval(literal))  # noqa: S307 - list literal from our own docs
 
 
+@pytest.mark.parametrize("skill", [".claude/skills/x402/SKILL.md", ".cursor/skills/x402/SKILL.md"])
+def test_skill_never_pairs_person_with_regex_mode(skill: str) -> None:
+    # Round 3 of #174: prose (e.g. the sample plan line) must not report PERSON for a
+    # local regex-mode setup either, whatever spelling the entity list uses.
+    for line in (ROOT / skill).read_text(encoding="utf-8").splitlines():
+        if re.search(r"\bPERSON\b", line) and "nlp" not in line:
+            assert "regex" not in line and "entities=" not in line, line
+
+
 def test_readme_quick_start_constructs() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     block = readme.split("### After (presidio-hardened-x402)", 1)[1]
