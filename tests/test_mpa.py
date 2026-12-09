@@ -913,3 +913,98 @@ class TestWebhookResponseSizeCap:
                 )
             )
             await self._engine().request_approval(_make_details(amount="3.00"), 3.00)
+
+
+class TestWebhookApprovalStrictness:
+    """2026-11-01 low #2 / claim C09: only the JSON boolean ``true`` approves.
+
+    A truthiness test let ``"false"``, ``"no"``, ``1`` or ``[0]`` approve an
+    irreversible payment; a non-object body must not crash into approval either.
+    """
+
+    HOSTILE_BODIES = [
+        b'{"approved": "false"}',
+        b'{"approved": "no"}',
+        b'{"approved": "true"}',
+        b'{"approved": 1}',
+        b'{"approved": [0]}',
+        b'{"approved": {"x": 1}}',
+        b'{"approved": null}',
+        b'{"approved": false}',
+        b"{}",
+        b'[{"approved": true}]',
+        b'"approved"',
+        b"true",
+        b"1",
+        b"null",
+        b"not json",
+        b"",
+        b"\xff\xfe",
+    ]
+
+    @pytest.mark.parametrize("body", HOSTILE_BODIES)
+    def test_hostile_body_is_denial(self, body: bytes):
+        result = mpa_mod.parse_webhook_approval("alice", body)
+        assert result.approved is False
+        assert result.approver_id == "alice"
+        assert isinstance(result.reason, str) and result.reason
+
+    def test_json_true_approves(self):
+        result = mpa_mod.parse_webhook_approval("alice", b'{"approved": true, "reason": "ok"}')
+        assert result.approved is True
+        assert result.reason == "ok"
+
+    def test_non_string_reason_is_dropped(self):
+        result = mpa_mod.parse_webhook_approval("alice", b'{"approved": true, "reason": [1]}')
+        assert result.approved is True
+        assert result.reason is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("body", HOSTILE_BODIES)
+    async def test_hostile_body_does_not_release_payment(self, body: bytes):
+        engine = mpa_mod.MPAEngine(
+            mpa_mod.MPAConfig(
+                dns_rebinding_protection=False,
+                threshold=1,
+                approvers=[
+                    mpa_mod.MPAApproverConfig(
+                        "alice", mode="webhook", webhook_url="https://approvals.internal/alice"
+                    ),
+                ],
+            )
+        )
+        with respx.mock:
+            respx.post("https://approvals.internal/alice").mock(
+                return_value=httpx.Response(
+                    200, content=body, headers={"Content-Type": "application/json"}
+                )
+            )
+            with pytest.raises(MPADeniedError):
+                await engine.request_approval(_make_details(amount="2.00"), 2.00)
+
+
+class TestWebhookPayloadAsset:
+    """The approver must see which token contract is being paid."""
+
+    @pytest.mark.asyncio
+    async def test_payload_carries_asset_and_network(self):
+        asset = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+        engine = mpa_mod.MPAEngine(
+            mpa_mod.MPAConfig(
+                dns_rebinding_protection=False,
+                threshold=1,
+                approvers=[
+                    mpa_mod.MPAApproverConfig(
+                        "alice", mode="webhook", webhook_url="https://approvals.internal/alice"
+                    ),
+                ],
+            )
+        )
+        with respx.mock:
+            route = respx.post("https://approvals.internal/alice").mock(
+                return_value=httpx.Response(200, json={"approved": True})
+            )
+            await engine.request_approval(_make_details(amount="2.00", asset=asset), 2.00)
+        sent = json.loads(route.calls.last.request.content)
+        assert sent["asset"] == asset
+        assert sent["network"] == "base-mainnet"

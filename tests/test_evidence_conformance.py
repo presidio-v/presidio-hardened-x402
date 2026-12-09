@@ -187,6 +187,42 @@ def test_trust_store_invalid_rejected(rel: str):
         load_trust_store(_load(f"trust-store/{rel}"))
 
 
+# x402-local vectors (stricter than the vendored contract): an object entry must
+# name its alg, and each alg reads exactly one key field. Kept out of the vendored
+# directory so re-vendoring presidio-evidence cannot silently drop them.
+LOCAL_VECTORS = Path(__file__).parent / "evidence-vectors-x402"
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [p.name for p in sorted((LOCAL_VECTORS / "trust-store").glob("invalid-*.json"))],
+)
+def test_trust_store_local_invalid_rejected(rel: str):
+    doc = json.loads((LOCAL_VECTORS / "trust-store" / rel).read_text(encoding="utf-8"))
+    with pytest.raises(EvidenceError):
+        load_trust_store(doc["document"])
+
+
+def test_public_key_cannot_be_used_as_hmac_secret():
+    """Audit 2026-11-01 #1: ``{"public_key": PUB}`` without alg used to default to
+    HMAC keyed by the public key, so anyone holding the public key could forge
+    evidence that verified. The entry is now refused at load, and a raw entry of
+    that shape handed straight to ``verify_ref`` fails closed."""
+    pub = "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+    content_hash = sha256_hex({"forged": True})
+    forged = sign_evidence(content_hash, "s", algorithm="hmac-sha256", key=pub)
+    ref = {"content_hash": content_hash, "signer": "s", "signature": forged}
+    for entry in ({"public_key": pub}, {"alg": "hmac-sha256", "public_key": pub}):
+        with pytest.raises(EvidenceError):
+            load_trust_store({"s": entry})
+        assert verify_ref(ref, {"s": entry}) is False
+
+
+def test_verify_ref_normalised_entry_without_alg_fails_closed():
+    ref = {"content_hash": "00" * 32, "signer": "s", "signature": "00" * 32}
+    assert verify_ref(ref, {"s": {"keys": ["k"]}}) is False
+
+
 # ---------------------------------------------------------------------------
 # Evidence-ref envelope — structural parse (fail-closed)
 # ---------------------------------------------------------------------------

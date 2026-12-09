@@ -33,11 +33,10 @@ CEILING_DEFAULT = 15
 # Functions currently above the default, pinned at their measured value.
 # Lower these as they are refactored; do not add to the list without a reason.
 KNOWN_HIGH = {
-    "core.py::ScreeningPipeline.apply": 26,
     "decision_ref.py::verify_decision_ref": 30,
     "mica.py::applicable_obligations": 20,
     "treasury_binding.py::verify_settlement_ref": 19,
-    "treasury_binding.py::verify_bundle": 19,
+    "treasury_binding.py::verify_bundle": 17,
     "capability.py::_parse_caveats": 19,
     "mpa.py::MPAEngine.request_approval": 18,
     "decision_ref.py::_validated_control_verdicts": 12,

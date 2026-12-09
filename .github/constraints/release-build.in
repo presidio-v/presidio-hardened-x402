@@ -1,0 +1,6 @@
+pip
+build
+# Build backend, hash-pinned so `python -m build --no-isolation` in publish.yml
+# uses exactly this closure instead of fetching an unpinned one from the index.
+# Keep it in step with [build-system] requires in pyproject.toml.
+hatchling

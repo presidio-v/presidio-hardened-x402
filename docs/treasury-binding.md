@@ -124,6 +124,19 @@ The client parses the settlement echo (`PAYMENT-RESPONSE`,
 response is in hand, performs no network I/O, and cannot change a payment
 outcome.
 
+The echo is the payee's assertion, so the client records it only when it is
+consistent with the payment that was signed (since 0.17.0; 2026-11-29 audit N3):
+
+- the paid response is 2xx;
+- the echo says `"success": true` (a JSON boolean; `"true"` or `1` do not count);
+- the echoed network maps to the same CAIP-2 chain as the network of the signed
+  offer (`base-sepolia` and `eip155:84532` are the same chain).
+
+Any other echo is not written. The client emits a `SETTLEMENT_REFUSED` audit
+event (outcome `refused`, the signed network, the reason) and returns the paid
+response unchanged. A signed network with no CAIP-2 mapping is refused too: the
+export could not bind it.
+
 **The echo carries the transaction hash and the network — not a block number and
 not a log index.** Those two fields come back `null`, and the record says
 `"complete": false`. Completing them is an operator step:
@@ -155,7 +168,9 @@ Export **refuses**, with a distinct error each time, when:
 | the decision-ref does not verify | every layer, signature included. A bundle whose signature was never checked is not evidence of anything — which is why `--trust` is required, not optional |
 | the verdict is `REFER` | an unresolved quorum is an interim state; export the terminal decision that supersedes it. `DENY` **is** exportable on purpose: a settlement that happened despite a DENY is the anomaly an auditor most needs to see |
 | an identity string is out of bounds | see below |
-| the settlement facts are out of domain | non-CAIP-2 chain, malformed transaction hash, index past `i64::MAX`, missing block/log index |
+| the settlement facts are out of domain | non-CAIP-2 chain, malformed transaction hash, index past `i64::MAX`, missing block/log index, a `success` that is not a boolean, a `network` label that maps to another chain than `chain` |
+| the facts do not say the settlement succeeded | `success` must be `true`. A file without `success` is refused: the join must not attest a failed or unknown outcome |
+| the settlement chain is not the decision's chain | `chain` must equal the CAIP-2 form of the decision's `actor.network`. A decision network with no CAIP-2 mapping is refused, since the join cannot be bound to it |
 | the join would be signed by another identity | the join is the *decision signer's* assertion. Otherwise any trust-store member could re-point any decision at any transaction |
 
 ### 3. Verify (anyone, offline)
@@ -166,7 +181,20 @@ python -m presidio_x402.treasury_binding verify bundle.json trust.json   # exit 
 
 Exit 0 verified, 1 fail-closed with a distinct reason, 2 usage error. Layers, in
 order, first failure wins: `structure → decision → terminal → identity →
-settlement → signer → summary`.
+settlement → network → signer → summary`.
+
+The `network` layer repeats the export's chain check on the read path
+(`network_mismatch`), so a bundle from a producer without the export gate still
+fails. `success` is not part of the signed content and cannot be re-checked here;
+it is enforced at capture and at export.
+
+**Compatibility.** The signed `settlement-ref@1` content is unchanged: it still
+commits to the four chain facts, so `settlement_key` and the conformance vectors
+are unchanged and bundles exported before 0.17.0 still verify, unless their
+settlement chain differs from the decision's network or that network has no
+CAIP-2 mapping. Those now fail with `network_mismatch`, which is the point of the
+check. Export is stricter: a hand-written settlement file must now carry
+`"success": true`; records written by the client since 0.10.0 already carry it.
 
 The last layer is worth naming. The bundle's top-level `decision_ref`,
 `settlement_ref`, `settlement_key` and `verdict` are a convenience mirror of what

@@ -5,8 +5,8 @@ description: |
   PII redaction, spending policy, replay detection and multi-party authorization
   run in HardenedX402Client inside the agent process.
 type: application
-version: 0.3.0
-appVersion: "0.3.0"
+version: 0.4.0
+appVersion: "0.16.0"
 keywords:
   - x402
   - payments

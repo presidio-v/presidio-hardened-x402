@@ -6,6 +6,128 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- **One refund per rejected payment, never another payment's fingerprint** (2026-11-01 #6,
+  2026-11-29 `core.apply.replay-rejection-no-spend-rollback`). After the spend is recorded,
+  every exit from `ScreeningPipeline.apply` that does not return refunds it exactly once (replay
+  rejection, MPA denial or timeout, a malformed MPA signature, a store error, cancellation) and
+  releases the replay fingerprint only if this call recorded it, so a replayed or malformed
+  offer no longer drains the budget and a duplicate stays blocked. A non-ASCII MPA
+  countersignature is a mismatch instead of a `TypeError`.
+- **Cancellation during signing rolls back** (2026-11-29 N6): the rollback runs in `finally`,
+  and `CancelledError` is re-raised unchanged.
+- **`PAYMENT_SIGNED` is written before the payment token leaves the process, fail-closed**
+  (2026-11-01 #5). If the audit writer fails, the token is not sent and the commit is rolled
+  back. A paid retry that fails or is cancelled is recorded as `PAYMENT_ERROR` with outcome
+  `unconfirmed` (spend stays charged: the payment may have settled), and a failing
+  `PAYMENT_ALLOWED` write no longer loses the paid response. `ComplianceReport` reports that
+  spend separately: `unconfirmed_count()` and `unconfirmed_spend_usd()` (and `unconfirmed`,
+  `unconfirmed_spend_usd`, per-agent `unconfirmed_payments` / `unconfirmed_usd` in
+  `to_dict()`) cover each `PAYMENT_SIGNED` that no `PAYMENT_ALLOWED` confirms, counted once;
+  `total_spend_usd()` stays confirmed spend only.
+- **Signed-but-failed capacity payments count toward the SLO caps** (2026-11-29 N4). The new
+  per-request `on_payment_signed=` callback reports the signed amount before the paid retry;
+  `X402CapacityProvider` uses it, and `SLOPaymentBroker` charges the SLO ledger, cooldown and
+  escalation for an unconfirmed payment (`SLO_PAYMENT_UNCONFIRMED`, decision `"unconfirmed"`),
+  also when the purchase is cancelled after signing.
+- **SLO triggers are single-use, fresh and ordered** (2026-11-29 N5). `ArchTranslucencyAdapter`
+  accepts each verified (signer, content) once within `max_trigger_age_seconds` (default 900),
+  and the signed content's timezone-aware `observed_at` must be within that age, at most 60 s in
+  the future, and not older than the last accepted trigger for the same signer and SLO (healthy
+  ones included, so a replay cannot reset escalation). `max_trigger_age_seconds=None` turns the
+  checks off. The replay state is per instance.
+  **Breaking:** `require_observed_at` defaults to `True`, so a trigger without a signed
+  `observed_at` is refused. arch-translucency signs it from v0.27.0; for an older producer pass
+  `require_observed_at=False`, which accepts such a trigger once per window with a warning.
+- **Legacy `X-PAYMENT` amounts must be plain decimals; pricing refusals are audited** (claims
+  pass C05, 2026-11-29). In the legacy, non-spec `X-PAYMENT` header, whose
+  `maxAmountRequired` is a decimal dollar amount, the value must match
+  `[0-9]{1,30}(\.[0-9]{1,18})?`: exponents, signs, whitespace, underscores and non-ASCII
+  digits are refused at parse time, JSON ints are bounded by digit count and floats rendered
+  without exponent (`math.isfinite`, no overflow on huge ints). x402 v1/v2 offers are not
+  affected: their amounts are atomic units, already restricted to 1-78 ASCII digits. An
+  unpriceable currency, an amount whose USD value is not a finite float (`"1e400"` through a
+  custom binding), or a remote-screening failure now writes `PAYMENT_ERROR`, and
+  `amount_to_usd` errors no longer echo the server's amount or currency. The pricing refusal
+  is audited before the offer is bound, so it names the requested URL (redacted), never the
+  server-asserted `resource`.
+- **An MPA skip below `min_amount_usd` is no longer recorded as an approval** (claims pass
+  C10): no `approved` metric, and the payment-decision record keeps `mpa` at `NOT_REQUIRED`.
+  `MPAEngine.request_approval` now returns `"skipped"` or `"approved"`. SLO broker blocks are
+  metered when the new `metrics_collector=` is set.
+- **The decision record follows the signature, and its failures are visible** (claims pass
+  C21). `HardenedX402Client` writes the payment-decision@1 record after the signer succeeded
+  and before the paid retry is sent, so no record vouches for a payment that was never signed;
+  the settlement receipt is still correlated with it. A failed emission writes
+  `DECISION_REF_FAILED`; with the new `require_decision_ref=True` the payment is refused, the
+  commit rolled back and the signed token not sent. New `ScreeningPipeline.screen()` returns
+  the deferred record (`PendingDecision`) and `emit_decision()` writes it;
+  `ScreeningPipeline.apply()` still writes it before returning, for callers that sign on their
+  own.
+
+- **Operator keys are canonical and refused when they can never match** (2026-11-29 N2,
+  claims C03). `per_endpoint` and `trusted_wallets` keys are reduced at construction to the
+  form the matcher derives from a request URL (lower-case scheme and host, IDNA host, default
+  port and trailing `/` dropped), and request-side matching uses the same form, so `:443`,
+  host case and userinfo no longer dodge a cap or allowlist. **Breaking:** a key with no
+  http(s) scheme, no host, userinfo, a query or a fragment (or a path, for
+  `trusted_wallets`) raises `ValueError`; before, a bare hostname such as `api.foo.com` loaded
+  and was silently ignored. Keys that collide after canonicalising are refused, and
+  `trusted_wallets` values must be a set, list or tuple of non-empty strings.
+- **Wallet pins are keyed by the CAIP-2 network id** (2026-11-01 low #4), so `base` and
+  `eip155:8453` share one pin and a recipient rotation cannot pass under the alias. A pin
+  stored under the pre-0.17.0 key is carried over on first read, so the upgrade does not
+  reopen trust-on-first-use.
+- **MPA webhook votes count only as JSON `true`** (2026-11-01 low #2, claims C09).
+  **Breaking:** an approver's response approves only when it is a JSON object with
+  `"approved": true`; truthy look-alikes (`"true"`, `1`, non-empty lists or strings) and
+  non-object bodies are denials. Webhook approval requests now carry `asset`, so an approver
+  sees which token is paid. The crypto-mode countersignature does not yet bind `asset`; that
+  needs a versioned canonical payload.
+- **Object trust-store entries must declare `alg`** (2026-11-01 low #1). **Breaking:**
+  `hmac-sha256` reads only `key` and `ed25519` only `public_key`, so a public key can no
+  longer serve as an HMAC secret to forge evidence. Bare-string HMAC entries are unchanged.
+- **Capability attenuation compares effective budget windows** (2026-11-01 low #3). An unset
+  window means 86400 s in both attenuation and `policy_config_from_chain`, so a delegate can
+  no longer set a shorter window under a parent with none and escape the parent's daily cap.
+  A child that leaves the window unset under a shorter parent window is now accepted.
+- **The PII filter normalises each decoded pass before matching** (2026-11-01 low #8),
+  closing encoded fullwidth, zero-width, non-ASCII-hyphen and homoglyph bypasses; redaction
+  offsets map back to the caller's text.
+- **Audit sinks refuse unverified TLS** (claims C11). **Breaking:** a plaintext endpoint or an
+  injected client whose TLS verification is off or cannot be confirmed is refused; test
+  stacks pass `allow_insecure_endpoint_for_testing=True`, which logs a warning. Batches are
+  bounded by bytes as well as count, and a record the remote rejects on its own is dropped
+  (its size logged, never its content) instead of blocking every record behind it.
+- **Log redaction covers loggers created after import, exception tracebacks and email
+  addresses** (claims C12).
+- **The release workflow verifies the tag before building**: its SSH signature against
+  `allowed_signers` on main, that it matches the package version, and that its commit is on
+  main. Build tooling is installed pinned by hash.
+
+- **Settlements are recorded only for a paid, successful payment on the signed chain**
+  (2026-11-29 N3). The client records a settlement echo only on a 2xx paid response whose
+  echo says `success: true` on the signed offer's CAIP-2 chain; anything else is not written
+  and emits `SETTLEMENT_REFUSED` (the payment stands). `export_bundle` refuses settlement
+  facts that are not successful or name another chain than the decision's `actor.network`,
+  and `verify_bundle` adds a `network` layer (`network_mismatch`). **Breaking:** treasury
+  export requires `"success": true` in the settlement facts and a decision network with a
+  CAIP-2 mapping. Honest bundles exported before still verify.
+
+### Fixed
+
+- `python -m presidio_x402.decision_ref` exits 2 with a one-line error on empty,
+  unparseable or undecodable input instead of reporting success or printing a traceback
+  (2026-11-01 low #11).
+
+### Documentation
+
+- SECURITY.md states that there is no default spending cap, that only native USDC on six
+  networks is priced, and that the x402 SDKs are not a runtime dependency (#170).
+- The Helm chart's `appVersion` follows the package and the README roadmap reads in one
+  direction (#169); tests hold both.
+
 ## [0.16.0] — 2026-12-09
 
 ### Security

@@ -250,6 +250,101 @@ def test_reject_window_seconds_shortened(operator):
         )
 
 
+def _root_and_key(operator, caveats):
+    op_id, op_priv, op_pub = operator
+    a_priv, a_pub = _keypair()
+    root = issue_grant(
+        subject="A",
+        issuer=op_id,
+        issuer_private_key=op_priv,
+        subject_public_key=a_pub,
+        caveats=caveats,
+    )
+    return root, a_priv
+
+
+def test_reject_short_window_under_unset_parent_window(operator):
+    """Audit 2026-11-01 #3: a parent with a daily cap and no window_seconds is
+    enforced over 86 400 s, but attenuation skipped the check when the parent
+    window was unset. A delegate could set 60 s and reset the parent's signed
+    daily cap every minute. Both the mint path and verify_chain refuse it."""
+    root, a_priv = _root_and_key(operator, {"daily_limit_usd": "5.00"})
+    with pytest.raises(CapabilityError, match="window_seconds"):
+        delegate_grant(
+            root,
+            parent_private_key=a_priv,
+            subject="B",
+            caveats={"daily_limit_usd": "5.00", "window_seconds": 60},
+        )
+
+
+def test_verify_chain_refuses_hand_built_short_window_child(operator, monkeypatch):
+    """The mint-time check is advisory; verify_chain is authoritative. A child
+    minted with the check bypassed must still be refused on the read path."""
+    import presidio_x402.capability as cap
+
+    op_id, _op_priv, op_pub = operator
+    root, a_priv = _root_and_key(operator, {"daily_limit_usd": "5.00"})
+    monkeypatch.setattr(cap, "_check_attenuation", lambda parent, child: None)
+    child = delegate_grant(
+        root,
+        parent_private_key=a_priv,
+        subject="B",
+        caveats={"daily_limit_usd": "5.00", "window_seconds": 60},
+    )
+    monkeypatch.undo()
+    with pytest.raises(CapabilityError, match="window_seconds"):
+        verify_chain([root, child], _trust_store(op_id, op_pub))
+
+
+@pytest.mark.parametrize(
+    ("parent_window", "child_window", "effective"),
+    [
+        (None, None, None),  # no hop sets a window: bridge applies the default
+        (None, 86_400, 86_400),  # equal to the parent's effective window
+        (None, 172_800, 172_800),  # longer window is stricter for a cap
+        (3_600, None, 86_400),  # unset child = default, longer than the parent's
+        (3_600, 7_200, 7_200),
+    ],
+)
+def test_window_attenuation_accepts_equal_or_longer_effective_window(
+    operator, parent_window, child_window, effective
+):
+    op_id, _op_priv, op_pub = operator
+    parent_caveats = {} if parent_window is None else {"window_seconds": parent_window}
+    child_caveats = {} if child_window is None else {"window_seconds": child_window}
+    root, a_priv = _root_and_key(operator, parent_caveats)
+    child = delegate_grant(root, parent_private_key=a_priv, subject="B", caveats=child_caveats)
+    vc = verify_chain([root, child], _trust_store(op_id, op_pub))
+    assert vc.effective.window_seconds == effective
+    assert policy_config_from_chain(vc).window_seconds == (effective or 86_400)
+
+
+@pytest.mark.parametrize(
+    ("parent_window", "child_window"),
+    [(None, 60), (None, 86_399), (172_800, None), (172_800, 86_400), (3_600, 60)],
+)
+def test_window_attenuation_refuses_shorter_effective_window(
+    operator, parent_window, child_window
+):
+    parent_caveats = {} if parent_window is None else {"window_seconds": parent_window}
+    child_caveats = {} if child_window is None else {"window_seconds": child_window}
+    root, a_priv = _root_and_key(operator, parent_caveats)
+    with pytest.raises(CapabilityError, match="window_seconds"):
+        delegate_grant(root, parent_private_key=a_priv, subject="B", caveats=child_caveats)
+
+
+def test_default_window_matches_policy_config_default():
+    """Attenuation and the PolicyEngine must agree on what an unset window means."""
+    from dataclasses import fields
+
+    from presidio_x402.capability import _DEFAULT_WINDOW_SECONDS
+    from presidio_x402.policy_engine import PolicyConfig
+
+    default = next(f.default for f in fields(PolicyConfig) if f.name == "window_seconds")
+    assert default == _DEFAULT_WINDOW_SECONDS
+
+
 def test_reject_prefix_broadened_shortening(operator):
     """Canonical broadening: parent .../inference, child .../ must FAIL."""
     op_id, op_priv, op_pub = operator
