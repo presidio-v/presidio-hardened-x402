@@ -1,7 +1,9 @@
 name: Publish to PyPI
 
 # Trusted Publisher (OIDC, no stored secrets) + PEP 740 attestations.
-# Triggered by a signed v* tag. The publish job runs in the `release`
+# Triggered by a signed v* tag; the build job verifies that signature, the
+# version and that the commit is on main before building. Build tooling is
+# hash-pinned (.github/constraints/). The publish job runs in the `release`
 # environment, which carries a required-reviewer founder gate.
 
 on:
@@ -24,22 +26,62 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # full history: the ancestry check below needs main
+          fetch-tags: true
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: Verify the release tag
+        # Threat: a tag pushed with a leaked token, on an unreviewed commit, or
+        # under the wrong version would otherwise build, attest and reach the
+        # founder gate looking like a real release. Fail before anything is built.
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::tag $TAG does not match pyproject version $version"
+            exit 1
+          fi
+          # Re-fetch the tag object itself: checkout can leave a lightweight ref
+          # in its place, and verify-tag needs the annotated, signed object.
+          git fetch --no-tags --force origin \
+            "+refs/tags/$TAG:refs/tags/$TAG" \
+            "+refs/heads/main:refs/remotes/origin/main"
+          if [ "$(git cat-file -t "refs/tags/$TAG")" != "tag" ]; then
+            echo "::error::$TAG is not an annotated tag, so it carries no signature"
+            exit 1
+          fi
+          commit=$(git rev-parse "refs/tags/$TAG^{commit}")
+          if [ "$commit" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::checked-out commit is not the commit $TAG points to"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$commit" origin/main; then
+            echo "::error::$TAG points to $commit, which is not on main"
+            exit 1
+          fi
+          # Trust root from main, not from the tagged tree, so a tag cannot bring
+          # its own signer list.
+          git show origin/main:allowed_signers > "$RUNNER_TEMP/allowed_signers"
+          git config gpg.ssh.allowedSignersFile "$RUNNER_TEMP/allowed_signers"
+          if ! git verify-tag "$TAG"; then
+            echo "::error::$TAG signature does not verify against allowed_signers on main"
+            exit 1
+          fi
       - name: Build sdist and wheel
         run: |
-          python -m pip install --upgrade pip build
-          python -m build
+          python -m pip install --require-hashes -r .github/constraints/release-build.txt
+          # --no-isolation: build with the hash-pinned hatchling installed above
+          # instead of letting `build` fetch an unpinned backend.
+          python -m build --no-isolation
       - name: Check metadata
         run: |
-          python -m pip install --upgrade twine
+          python -m pip install --require-hashes -r .github/constraints/twine.txt
           twine check dist/*
-      - name: Generate SBOM
-        run: |
-          python -m pip install --upgrade cyclonedx-bom
-          python -m pip install dist/*.whl
-          cyclonedx-py environment --output-format JSON --output-file sbom.cdx.json
+      # Attest and hand off dist/ before anything resolves packages from the index
+      # unpinned (the SBOM job installs the wheel's runtime dependencies).
       - name: Attest build provenance
         id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -55,8 +97,38 @@ jobs:
           name: release-artifacts
           path: |
             dist/
-            sbom.cdx.json
             provenance.intoto.jsonl
+
+  sbom:
+    name: Generate SBOM
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-artifacts
+          path: .
+      - name: Generate SBOM
+        run: |
+          python -m pip install --require-hashes -r .github/constraints/cyclonedx.txt
+          # Describe what a user installs: the wheel in a clean venv, not the
+          # build or SBOM tooling.
+          python -m venv "$RUNNER_TEMP/runtime"
+          "$RUNNER_TEMP/runtime/bin/pip" install dist/*.whl
+          cyclonedx-py environment "$RUNNER_TEMP/runtime/bin/python" \
+            --output-format JSON --output-file sbom.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom.cdx.json
 
   publish:
     name: Publish to PyPI (Trusted Publishing)
@@ -79,7 +151,7 @@ jobs:
 
   release-assets:
     name: Attach release assets
-    needs: [build, publish]
+    needs: [build, sbom, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -87,6 +159,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-artifacts
+          path: .
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
           path: .
       - name: Publish GitHub release assets
         env:
