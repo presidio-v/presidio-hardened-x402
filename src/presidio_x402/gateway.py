@@ -429,14 +429,7 @@ class HardenedX402Client:
                 self._binding.payment_required_status,
             )
             return resp
-        raw_offer_hash = None
-        raw_offer_bytes = getattr(offer, "raw_bytes", None)
-        if not isinstance(raw_offer_bytes, bytes):
-            raw_offer_bytes = _raw_header_bytes(resp.headers, self._binding.header_name)
-        if raw_offer_bytes is not None:
-            from .decision_ref import offer_hash
-
-            raw_offer_hash = offer_hash(raw_offer_bytes)
+        raw_offer_hash = self._raw_offer_hash(offer, resp)
 
         try:
             details = self._binding.parse_payment_required(offer)
@@ -516,6 +509,18 @@ class HardenedX402Client:
         if self._metrics:
             self._metrics.record_payment_allowed(paid_usd)
         return resp
+
+    def _raw_offer_hash(self, offer: object, resp: httpx.Response) -> str | None:
+        """Hash of the bytes of whichever channel carried *offer* (spec offers keep
+        theirs; the legacy header is read back raw), or None if none is available."""
+        raw = getattr(offer, "raw_bytes", None)
+        if not isinstance(raw, bytes):
+            raw = _raw_header_bytes(resp.headers, self._binding.header_name)
+        if raw is None:
+            return None
+        from .decision_ref import offer_hash
+
+        return offer_hash(raw)
 
     def _payment_offer(self, resp: httpx.Response) -> object | None:
         """The binding's offer for *resp*: the version-aware
