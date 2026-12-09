@@ -78,10 +78,13 @@ def probe(client: httpx.Client, filters: dict[str, PIIFilter]) -> list[dict]:
             headers = {"Content-Type": "application/json"} if body else {}
             resp = client.request(method, url, content=body, headers=headers)
         except httpx.HTTPError as exc:
-            rec.update(status=None, error=type(exc).__name__)
+            # Keep the message: "ConnectError" alone cannot tell an expired
+            # certificate from a refused connection.
+            rec.update(status=None, error=type(exc).__name__, error_detail=str(exc)[:300])
             out.append(rec)
             continue
         rec["status"] = resp.status_code
+        rec["server"] = resp.headers.get("server")
         offer = binding.offer_from_response(resp.status_code, resp.headers, resp.content)
         if offer is None:
             rec["offer"] = None
