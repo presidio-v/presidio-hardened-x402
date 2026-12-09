@@ -26,15 +26,15 @@
 
 Security middleware for the [x402 payment protocol](https://www.x402.org/).
 
-Intercepts x402 payment requests **before transmission to servers and facilitators** to enforce:
+Intercepts x402 payment requests **before the client signs a payment** to enforce:
 
-- **PII redaction** — Presidio-based detection and redaction of personal data (emails, names, SSNs, credit cards, etc.) from payment metadata fields before they are sent to the payment server or facilitator API
+- **PII screening** — Presidio-based detection of personal data (emails, names, SSNs, credit cards, etc.) in payment metadata: `pii_action="block"` refuses the payment, `"redact"` keeps the values out of the audit log, approval requests and telemetry. Screening does not change what the resource server receives in the request URL, and under x402 v1 it does not change what the facilitator receives; under v2 the way to keep descriptive fields from the facilitator is to omit the optional `resource` echo from the payment payload
 - **Spending policy** — per-agent, per-endpoint, and per-time-window budget limits that block or throttle payments before execution
 - **Replay detection** — HMAC-SHA256 fingerprinting of canonical payment fields to prevent duplicate and replayed payments; case-canonicalised on `pay_to` and `currency` *(v0.4.0)*
 - **Audit logging** — HMAC-chained JSON-L audit trail for every payment attempt (including blocked ones)
 - **Multi-party authorization** — n-of-m approval requirement for high-value payments, via webhook or HMAC-SHA256 cryptographic countersignature modes *(v0.3.0)*
 - **Prometheus metrics** — structured telemetry for every security control activation *(v0.3.0)*
-- **Remote screening** — opt-in `remote_screening=True` mode offloads PII analysis to the hosted [`screen.presidio-group.eu`](https://screen.presidio-group.eu) service via `ScreeningClient`; avoids the in-process spaCy dependency *(v0.4.0)*
+- **Remote screening** *(deprecated: the hosted service is being retired)* — opt-in `remote_screening=True` mode offloads PII analysis to the hosted [`screen.presidio-group.eu`](https://screen.presidio-group.eu) service via `ScreeningClient`; avoids the in-process spaCy dependency *(v0.4.0)*
 - **Per-origin wallet allowlist** — per-origin `pay_to` allowlist blocks payments to attacker-controlled addresses when a DNS-poisoned 402 response substitutes the recipient (chain-06 mitigation) *(v0.4.0)*
 - **Rail-agnostic core + binding layer** — the screening pipeline (`ScreeningPipeline`) is payment-protocol-independent; everything x402-specific lives in `bindings/x402`. Embed on a different rail by implementing `PaymentProtocolBinding` — the security guarantees travel with the core *(v0.5.0)*
 - **OEM embed kit** — [semver/stability guarantees](SEMVER.md), partner-runnable conformance suite (`python -m presidio_x402.conformance`, 7 end-to-end checks, no network), and integration quickstarts for [Coinbase CDP](docs/quickstarts/coinbase-cdp.md), [LangChain](docs/quickstarts/langchain.md), and [CrewAI](docs/quickstarts/crewai.md) *(v0.5.0)*
@@ -331,7 +331,11 @@ warning when the section is present. Build an `MPAEngine` in code (see
 
 ---
 
-## Remote Screening (v0.4.0)
+## Remote Screening (v0.4.0, deprecated)
+
+> **Deprecated.** The hosted `screen.presidio-group.eu` service is being retired. Remote
+> screening sends the payment metadata to one more party and offers only regex detection,
+> which the library runs locally at no cost; screen in-process instead.
 
 Offload PII analysis to the hosted [`screen.presidio-group.eu`](https://screen.presidio-group.eu)
 service. Useful when you want to keep the agent process small (no in-process spaCy
@@ -731,5 +735,5 @@ This repository is on the **open-source baseline** of the PRESIDIO hardened-fami
 The controls measured for it, and any open gaps, are its row in the
 [applicability matrix](https://github.com/presidio-v/presidio-hardened-docs/blob/main/sdlc/applicability.md).
 
-The screening service built from this library (`screen.presidio-group.eu`) runs on the
-**commercial-operated** baseline; its full SDLC document set lives in the internal repository.
+The screening service built from this library (`screen.presidio-group.eu`) is being retired.
+It ran on the commercial-operated SDLC baseline; its document set lives in the internal repository.
