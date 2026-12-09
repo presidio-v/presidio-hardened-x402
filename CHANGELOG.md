@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-12-09
+
 ### Security
 
 - **LLM tool adapters bind model requests to approved destinations** (2026-11-29 audit, medium
