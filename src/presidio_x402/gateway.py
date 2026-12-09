@@ -11,21 +11,24 @@ Since v0.5.0 the client is a thin composition of two rail-separated parts
 - :class:`~presidio_x402.core.ScreeningPipeline` — the rail-agnostic screening
   core (PII → trusted-wallet → policy → replay → MPA, with audit + rollback);
 - :class:`~presidio_x402.bindings.x402.X402Binding` — everything x402-specific
-  (402 status, ``X-PAYMENT`` header, accepts[] parsing).
+  (402 status, offer channels, accepts[] parsing, token header).
 
 Behaviour is byte-identical to v0.4.0; all previous import paths keep working.
 
 Payment flow (per x402 spec):
   1. Client sends HTTP request to a resource URL
-  2. Server responds with 402 Payment Required + ``X-PAYMENT`` header (JSON)
+  2. Server responds with 402 Payment Required and an offer: x402 v2 base64
+     ``PAYMENT-REQUIRED`` header, x402 v1 JSON body, or (legacy, non-spec) a
+     bare-JSON ``X-PAYMENT`` response header
   3. **[Security controls applied here]**:
        a. PIIFilter scans and redacts metadata fields
        b. PolicyEngine checks per-call and aggregate limits
        c. ReplayGuard checks for duplicate payment fingerprint
        d. AuditLog records the attempt
   4. PaymentSigner signs the (possibly redacted) payment details
-  5. Client retries with ``X-PAYMENT`` header containing the signed token
-  6. Server responds with 200 + ``X-PAYMENT-RECEIPT`` header
+  5. Client retries with the signed token in ``PAYMENT-SIGNATURE`` (v2) or
+     ``X-PAYMENT`` (v1, legacy)
+  6. Server responds with 200 + ``PAYMENT-RESPONSE`` / ``X-PAYMENT-RESPONSE``
   7. AuditLog records the outcome
 
 Usage::
@@ -220,9 +223,9 @@ class HardenedX402Client:
     binding:
         The :class:`~presidio_x402._types.PaymentProtocolBinding` translating
         the payment rail's wire format. Defaults to
-        :class:`~presidio_x402.bindings.x402.X402Binding` (HTTP 402 +
-        ``X-PAYMENT``). Supply a custom binding to reuse the screening core on
-        a different payment rail.
+        :class:`~presidio_x402.bindings.x402.X402Binding` (HTTP 402; x402 v1 and
+        v2 offers plus the legacy ``X-PAYMENT`` response header). Supply a
+        custom binding to reuse the screening core on a different payment rail.
     decision_ref_emitter:
         Optional :class:`~presidio_x402.decision_ref.DecisionRefEmitter`. When
         set, one signed ``presidio-hardened-x402/payment-decision@1`` record is
@@ -414,16 +417,17 @@ class HardenedX402Client:
         if resp.history:
             kwargs.pop("params", None)  # already part of the final URL
 
-        offer = self._binding.payment_offer(resp.status_code, resp.headers)  # type: ignore[arg-type]
+        offer = self._payment_offer(resp)
         if not offer:
             logger.warning(
-                "%s response missing %s header; returning unpaid response",
+                "%s response carries no payment offer; returning unpaid response",
                 self._binding.payment_required_status,
-                self._binding.header_name,
             )
             return resp
         raw_offer_hash = None
-        raw_offer_bytes = _raw_header_bytes(resp.headers, self._binding.header_name)
+        raw_offer_bytes = getattr(offer, "raw_bytes", None)
+        if not isinstance(raw_offer_bytes, bytes):
+            raw_offer_bytes = _raw_header_bytes(resp.headers, self._binding.header_name)
         if raw_offer_bytes is not None:
             from .decision_ref import offer_hash
 
@@ -494,7 +498,7 @@ class HardenedX402Client:
 
         # Retry request with payment token (header channel per binding)
         headers = dict(kwargs.pop("headers", {}) or {})
-        headers.update(self._binding.token_headers(payment_response.token))
+        headers.update(self._token_headers(payment_response.token, secure_details))
         kwargs["headers"] = headers
         # Never follow a redirect with the payment header attached: httpx strips
         # only Authorization on a cross-origin hop, so the token would travel to
@@ -521,6 +525,22 @@ class HardenedX402Client:
         if self._metrics:
             self._metrics.record_payment_allowed(paid_usd)
         return resp
+
+    def _payment_offer(self, resp: httpx.Response) -> object | None:
+        """The binding's offer for *resp*: the version-aware
+        ``offer_from_response`` (status, headers, body) when the binding has it,
+        else the protocol's header-only ``payment_offer``."""
+        locate = getattr(self._binding, "offer_from_response", None)
+        if locate is not None:
+            return locate(resp.status_code, resp.headers, resp.content)
+        return self._binding.payment_offer(resp.status_code, resp.headers)  # type: ignore[arg-type]
+
+    def _token_headers(self, token: str, details: PaymentDetails) -> dict[str, str]:
+        """Token header(s) for the paid retry, version-aware when the binding is."""
+        for_details = getattr(self._binding, "token_headers_for", None)
+        if for_details is not None:
+            return for_details(token, details)
+        return self._binding.token_headers(token)
 
     def _refuse_cross_origin_redirect(self, resp: httpx.Response, requested_url: str) -> None:
         """Refuse to pay when a followed redirect left the requested origin.

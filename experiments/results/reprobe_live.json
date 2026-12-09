@@ -1,0 +1,160 @@
+{
+  "library_version": "0.15.1",
+  "mode": "nlp",
+  "min_score": 0.5,
+  "run_at": "2026-12-09T12:44:34.185325+00:00",
+  "records": [
+    {
+      "url": "https://www.x402index.com/api/all",
+      "method": "GET",
+      "ts": "2026-12-09T12:44:31.915623+00:00",
+      "status": null,
+      "error": "ConnectError",
+      "error_detail": "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate has expired (_ssl.c:1032)"
+    },
+    {
+      "url": "https://x402.fatihai.app/api/dns-lookup?domain=example.com",
+      "method": "GET",
+      "ts": "2026-12-09T12:44:32.623786+00:00",
+      "status": 502,
+      "server": "nginx",
+      "offer": null
+    },
+    {
+      "url": "https://x402.fatihai.app/api/whois?domain=example.com",
+      "method": "GET",
+      "ts": "2026-12-09T12:44:32.887498+00:00",
+      "status": 502,
+      "server": "nginx",
+      "offer": null
+    },
+    {
+      "url": "https://x402.fatihai.app/api/ip-info?ip=8.8.8.8",
+      "method": "GET",
+      "ts": "2026-12-09T12:44:32.939310+00:00",
+      "status": 502,
+      "server": "nginx",
+      "offer": null
+    },
+    {
+      "url": "https://x402.fatihai.app/api/qr-code?text=hello",
+      "method": "GET",
+      "ts": "2026-12-09T12:44:33.014882+00:00",
+      "status": 502,
+      "server": "nginx",
+      "offer": null
+    },
+    {
+      "url": "https://x402.fatihai.app/api/url-meta?url=https://example.com",
+      "method": "GET",
+      "ts": "2026-12-09T12:44:33.066846+00:00",
+      "status": 502,
+      "server": "nginx",
+      "offer": null
+    },
+    {
+      "url": "https://x402.fatihai.app/api/html-to-markdown?url=https://example.com",
+      "method": "GET",
+      "ts": "2026-12-09T12:44:33.121396+00:00",
+      "status": 502,
+      "server": "nginx",
+      "offer": null
+    },
+    {
+      "url": "https://x402.fatihai.app/api/ssl-check?domain=example.com",
+      "method": "GET",
+      "ts": "2026-12-09T12:44:33.196446+00:00",
+      "status": 502,
+      "server": "nginx",
+      "offer": null
+    },
+    {
+      "url": "https://x402.fatihai.app/api/http-headers?url=https://example.com",
+      "method": "GET",
+      "ts": "2026-12-09T12:44:33.250528+00:00",
+      "status": 502,
+      "server": "nginx",
+      "offer": null
+    },
+    {
+      "url": "https://x402.fatihai.app/api/password-strength?password=example",
+      "method": "GET",
+      "ts": "2026-12-09T12:44:33.309810+00:00",
+      "status": 502,
+      "server": "nginx",
+      "offer": null
+    },
+    {
+      "url": "https://x402.fatihai.app/api/text-stats?text=hello+world",
+      "method": "GET",
+      "ts": "2026-12-09T12:44:33.375210+00:00",
+      "status": 502,
+      "server": "nginx",
+      "offer": null
+    },
+    {
+      "url": "https://x402.fatihai.app/api/scrape?url=https://example.com",
+      "method": "GET",
+      "ts": "2026-12-09T12:44:33.422674+00:00",
+      "status": 502,
+      "server": "nginx",
+      "offer": null
+    },
+    {
+      "url": "https://x402.fatihai.app/api/json-format",
+      "method": "POST",
+      "ts": "2026-12-09T12:44:33.473640+00:00",
+      "status": 502,
+      "server": "nginx",
+      "offer": null
+    },
+    {
+      "url": "https://x402.fatihai.app/api/base64",
+      "method": "POST",
+      "ts": "2026-12-09T12:44:33.555881+00:00",
+      "status": 502,
+      "server": "nginx",
+      "offer": null
+    },
+    {
+      "url": "https://x402.fatihai.app/api/verify-email",
+      "method": "POST",
+      "ts": "2026-12-09T12:44:33.644659+00:00",
+      "status": 502,
+      "server": "nginx",
+      "offer": null
+    },
+    {
+      "url": "https://x402.fatihai.app/api/domain-health",
+      "method": "POST",
+      "ts": "2026-12-09T12:44:33.692700+00:00",
+      "status": 502,
+      "server": "nginx",
+      "offer": null
+    },
+    {
+      "url": "https://x402.fatihai.app/api/ai-generate",
+      "method": "POST",
+      "ts": "2026-12-09T12:44:33.748572+00:00",
+      "status": 502,
+      "server": "nginx",
+      "offer": null
+    },
+    {
+      "url": "https://hyperbolic-x402.vercel.app/v1/chat/completions",
+      "method": "POST",
+      "ts": "2026-12-09T12:44:33.826054+00:00",
+      "status": 400,
+      "server": "Vercel",
+      "offer": null
+    },
+    {
+      "url": "https://x402.serendb.com/api/query",
+      "method": "POST",
+      "ts": "2026-12-09T12:44:34.102111+00:00",
+      "status": null,
+      "error": "ConnectError",
+      "error_detail": "[Errno 8] nodename nor servname provided, or not known"
+    }
+  ]
+}

@@ -55,6 +55,7 @@ corpus/corpus.jsonl
 # absent from the repository, because a blanket ignore here meant they were
 # never added. Anything the Data Availability statement names belongs below.
 experiments/results/*
+!experiments/results/reprobe_live.json
 !experiments/results/sweep_results_both.jsonl
 !experiments/results/sweep_results_v2.jsonl
 !experiments/results/sweep_results_v3.jsonl
