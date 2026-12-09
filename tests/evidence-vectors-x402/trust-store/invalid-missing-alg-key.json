@@ -1,0 +1,8 @@
+{
+  "_reason": "object entry without alg is refused, even when it carries an HMAC key",
+  "document": {
+    "s": {
+      "key": "shared-key"
+    }
+  }
+}

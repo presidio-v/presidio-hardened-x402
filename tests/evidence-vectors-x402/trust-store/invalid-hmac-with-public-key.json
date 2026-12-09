@@ -1,0 +1,9 @@
+{
+  "_reason": "hmac-sha256 reads only 'key'; a public key is not an HMAC secret",
+  "document": {
+    "s": {
+      "alg": "hmac-sha256",
+      "public_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+    }
+  }
+}
