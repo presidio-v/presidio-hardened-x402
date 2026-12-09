@@ -66,6 +66,59 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `ScreeningPipeline.apply()` still writes it before returning, for callers that sign on their
   own.
 
+- **Operator keys are canonical and refused when they can never match** (2026-11-29 N2,
+  claims C03). `per_endpoint` and `trusted_wallets` keys are reduced at construction to the
+  form the matcher derives from a request URL (lower-case scheme and host, IDNA host, default
+  port and trailing `/` dropped), and request-side matching uses the same form, so `:443`,
+  host case and userinfo no longer dodge a cap or allowlist. **Breaking:** a key with no
+  http(s) scheme, no host, userinfo, a query or a fragment (or a path, for
+  `trusted_wallets`) raises `ValueError`; before, a bare hostname such as `api.foo.com` loaded
+  and was silently ignored. Keys that collide after canonicalising are refused, and
+  `trusted_wallets` values must be a set, list or tuple of non-empty strings.
+- **Wallet pins are keyed by the CAIP-2 network id** (2026-11-01 low #4), so `base` and
+  `eip155:8453` share one pin and a recipient rotation cannot pass under the alias. A pin
+  stored under the pre-0.17.0 key is carried over on first read, so the upgrade does not
+  reopen trust-on-first-use.
+- **MPA webhook votes count only as JSON `true`** (2026-11-01 low #2, claims C09).
+  **Breaking:** an approver's response approves only when it is a JSON object with
+  `"approved": true`; truthy look-alikes (`"true"`, `1`, non-empty lists or strings) and
+  non-object bodies are denials. Webhook approval requests now carry `asset`, so an approver
+  sees which token is paid. The crypto-mode countersignature does not yet bind `asset`; that
+  needs a versioned canonical payload.
+- **Object trust-store entries must declare `alg`** (2026-11-01 low #1). **Breaking:**
+  `hmac-sha256` reads only `key` and `ed25519` only `public_key`, so a public key can no
+  longer serve as an HMAC secret to forge evidence. Bare-string HMAC entries are unchanged.
+- **Capability attenuation compares effective budget windows** (2026-11-01 low #3). An unset
+  window means 86400 s in both attenuation and `policy_config_from_chain`, so a delegate can
+  no longer set a shorter window under a parent with none and escape the parent's daily cap.
+  A child that leaves the window unset under a shorter parent window is now accepted.
+- **The PII filter normalises each decoded pass before matching** (2026-11-01 low #8),
+  closing encoded fullwidth, zero-width, non-ASCII-hyphen and homoglyph bypasses; redaction
+  offsets map back to the caller's text.
+- **Audit sinks refuse unverified TLS** (claims C11). **Breaking:** a plaintext endpoint or an
+  injected client whose TLS verification is off or cannot be confirmed is refused; test
+  stacks pass `allow_insecure_endpoint_for_testing=True`, which logs a warning. Batches are
+  bounded by bytes as well as count, and a record the remote rejects on its own is dropped
+  (its size logged, never its content) instead of blocking every record behind it.
+- **Log redaction covers loggers created after import, exception tracebacks and email
+  addresses** (claims C12).
+- **The release workflow verifies the tag before building**: its SSH signature against
+  `allowed_signers` on main, that it matches the package version, and that its commit is on
+  main. Build tooling is installed pinned by hash.
+
+### Fixed
+
+- `python -m presidio_x402.decision_ref` exits 2 with a one-line error on empty,
+  unparseable or undecodable input instead of reporting success or printing a traceback
+  (2026-11-01 low #11).
+
+### Documentation
+
+- SECURITY.md states that there is no default spending cap, that only native USDC on six
+  networks is priced, and that the x402 SDKs are not a runtime dependency (#170).
+- The Helm chart's `appVersion` follows the package and the README roadmap reads in one
+  direction (#169); tests hold both.
+
 ## [0.16.0] — 2026-12-09
 
 ### Security
