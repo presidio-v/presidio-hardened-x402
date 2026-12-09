@@ -26,16 +26,22 @@ async def cdp_signer(details: PaymentDetails) -> PaymentResponse:
     """Sign the (already screened/redacted) payment with the CDP account.
 
     `details` has passed all four controls: PII is redacted, the spend is
-    within policy, the fingerprint is fresh. Build the x402 payment token
-    for your facilitator here (EIP-712 typed-data signature).
+    within policy, the fingerprint is fresh. The client does not build the
+    x402 PaymentPayload; this function does.
     """
     signature = await account.sign_typed_data(
-        # typed-data payload per your x402 facilitator's scheme, built from:
-        # details.pay_to, details.amount, details.currency,
-        # details.network, details.deadline_seconds
+        # EIP-3009 transferWithAuthorization typed data for the `exact` scheme,
+        # built from details.pay_to, details.amount_atomic (atomic units, not
+        # details.amount), details.asset, details.network,
+        # details.deadline_seconds and details.extra (token name/version)
         ...
     )
-    return PaymentResponse(token=signature, details=details)
+    # The token is the header value: base64 JSON of the x402 PaymentPayload.
+    # v2 (details.x402_version == 2): {"x402Version": 2, "accepted": {...the
+    # requirement being paid...}, "payload": {"signature": ..., "authorization": ...}}
+    # v1: {"x402Version": 1, "scheme": ..., "network": ..., "payload": {...}}
+    token = build_payment_payload(details, signature)  # your helper
+    return PaymentResponse(token=token, details=details)
 
 client = HardenedX402Client(
     payment_signer=cdp_signer,
@@ -51,7 +57,7 @@ response = await client.get("https://api.example.com/paid-resource")
 
 ## What the embed gives you
 
-The 402 → screen → sign → retry loop is fully handled. A payment that fails any control raises (`PIIBlockedError`, `PolicyViolationError`, `ReplayDetectedError`, `X402PaymentError`) before `cdp_signer` runs — fail-closed, with the attempt in the audit log. A CDP outage mid-signing rolls back the budget and replay slot automatically.
+The 402 → screen → sign → retry loop is handled: the offer is read from an x402 v2 `PAYMENT-REQUIRED` header or an x402 v1 body, and your token is sent back in `PAYMENT-SIGNATURE` (v2) or `X-PAYMENT` (v1). Building the payload is the signer's part. A payment that fails any control raises (`PIIBlockedError`, `PolicyViolationError`, `ReplayDetectedError`, `X402PaymentError`) before `cdp_signer` runs — fail-closed, with the attempt in the audit log. A CDP outage mid-signing rolls back the budget and replay slot automatically.
 
 ## Production checklist
 

@@ -23,7 +23,11 @@ class PaymentDetails:
     """Recipient wallet address (EVM/SVM/etc.)."""
 
     amount: str
-    """Payment amount as a decimal string (e.g., "0.01")."""
+    """Payment amount as a decimal string in :attr:`currency` (e.g., "0.01").
+
+    For x402 v1/v2 offers this is converted from the offer's atomic units
+    (:attr:`amount_atomic`); it is what spending policy prices.
+    """
 
     currency: str
     """Token symbol or identifier (e.g., "USDC")."""
@@ -51,13 +55,37 @@ class PaymentDetails:
     the same tuple in a different token is a different payment.
     """
 
+    x402_version: int | None = None
+    """x402 protocol version of the offer (``1`` or ``2``), or ``None`` for the
+    legacy ``X-PAYMENT`` response-header offer and non-x402 bindings. A signer
+    uses it to build the right ``PaymentPayload`` shape."""
+
+    scheme: str = ""
+    """x402 payment scheme of the chosen requirement (``"exact"``), or ``""``."""
+
+    amount_atomic: str = ""
+    """The offer's amount exactly as sent, in atomic units of :attr:`asset`
+    (x402 v1 ``maxAmountRequired`` / v2 ``amount``), e.g. ``"10000"`` for
+    0.01 USDC. ``""`` for legacy offers, whose amount is already decimal. This is
+    the value a signer authorises on chain."""
+
+    mime_type: str = ""
+    """``type/subtype`` of the resource from the offer's ``mimeType``, or ``""``."""
+
 
 @dataclass
 class PaymentResponse:
-    """Signed payment token ready to submit in the X-PAYMENT header."""
+    """Signed payment token ready to submit on the paid retry.
+
+    The gateway sends it in ``PAYMENT-SIGNATURE`` for an x402 v2 offer and in
+    ``X-PAYMENT`` otherwise.
+    """
 
     token: str
-    """Signed payment token (e.g., base64-encoded EIP-712 signature)."""
+    """Signed payment token, sent verbatim as the header value. For x402 this is
+    the base64-encoded JSON ``PaymentPayload``: v1 ``{x402Version: 1, scheme,
+    network, payload}``; v2 ``{x402Version: 2, accepted, payload, resource?,
+    extensions?}``."""
 
     details: PaymentDetails
     """The payment details that were signed."""
@@ -160,7 +188,12 @@ class PaymentSigner(Protocol):
     """Protocol for x402 payment signing implementations.
 
     Implementors are responsible for:
-    - Creating the correct payment token format for the target network
+    - Creating the correct payment token format for the target network and the
+      offer's :attr:`PaymentDetails.x402_version` (v2: a base64 ``PaymentPayload``
+      with ``x402Version: 2`` and ``accepted`` set to the requirement being paid —
+      scheme, network, asset, ``amount`` = :attr:`PaymentDetails.amount_atomic`,
+      payTo, maxTimeoutSeconds, extra; v1: ``x402Version: 1`` with top-level
+      scheme and network)
     - Managing wallet keys securely
     - Handling network-specific signing requirements (EIP-712 for EVM, etc.)
     """
