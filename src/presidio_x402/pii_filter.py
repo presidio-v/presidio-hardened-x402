@@ -140,6 +140,37 @@ def _normalise(text: str) -> str:
     return text
 
 
+def _normalise_with_map(text: str) -> tuple[str, list[int]]:
+    """:func:`_normalise` with an index map in the format of :func:`_decode_percent_once`.
+
+    Threat: decoding runs after the caller's text was normalised, so a decoded
+    fullwidth ``＠``, an escaped zero-width space or a non-ASCII hyphen reached the
+    patterns un-normalised and PII hidden that way passed. Each decode pass's
+    output is normalised again here, with a map so redaction still lands on the
+    caller's offsets.
+
+    Normalisation runs per segment (a starter plus its combining marks), and
+    every character a segment yields maps to the segment's first offset. NFKC
+    composes only within such a segment, and the other steps are per-character,
+    so this matches whole-string :func:`_normalise` for anything the patterns
+    can match (ASCII digits, letters, ``@``, hyphens).
+    """
+    out: list[str] = []
+    index_map: list[int] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        j = i + 1
+        while j < n and unicodedata.combining(text[j]):
+            j += 1
+        for ch in _normalise(text[i:j]):
+            out.append(ch)
+            index_map.append(i)
+        i = j
+    index_map.append(n)
+    return "".join(out), index_map
+
+
 def _decode_percent_once(text: str) -> tuple[str, list[int]]:
     """Apply one round of percent-decoding, returning the result and an index map.
 
@@ -246,6 +277,28 @@ def _has_encoding(text: str) -> bool:
     return bool(_PERCENT_ESCAPE.search(text) or _CHAR_REF.search(text))
 
 
+def _apply_step(new_text: str, step: list[int], index_map: list[int]) -> tuple[str, list[int]]:
+    """Compose one pass's map (new offsets -> previous text) back to the original."""
+    return new_text, [index_map[offset] for offset in step]
+
+
+def _map_span(index_map: list[int], start: int, end: int) -> tuple[int, int]:
+    """Map a decoded match ``[start, end)`` back to original offsets.
+
+    The end maps to the first original offset past the last matched character's
+    source, not to ``index_map[end]``: when one source unit expands to several
+    characters (``ﬁ`` -> ``fi``, a multi-byte escape run), a match ending inside
+    the expansion must still cover the whole unit, or redaction leaves a tail.
+    """
+    if end <= start:
+        return index_map[start], index_map[start]
+    last = index_map[end - 1]
+    k = end
+    while index_map[k] == last:
+        k += 1  # index_map[-1] is len(original) > last, so this terminates
+    return index_map[start], index_map[k]
+
+
 def _decode_for_matching(text: str) -> tuple[str, list[int]] | None:
     """Decode percent-escapes and HTML character references in *text* for
     matching, with a span map back to *text*.
@@ -267,9 +320,10 @@ def _decode_for_matching(text: str) -> tuple[str, list[int]] | None:
         for decode_once in (_decode_percent_once, _decode_char_refs_once):
             candidate, step = decode_once(decoded)
             if candidate != decoded:
-                decoded = candidate
-                # step maps new offsets to the previous pass's; compose back to *text*.
-                index_map = [index_map[offset] for offset in step]
+                decoded, index_map = _apply_step(candidate, step, index_map)
+                # Decoded text is new text: normalise it as the input was.
+                if _normalise(decoded) != decoded:
+                    decoded, index_map = _apply_step(*_normalise_with_map(decoded), index_map)
         if decoded == before or not _has_encoding(decoded):
             break
 
@@ -628,7 +682,7 @@ class PIIFilter:
             decoded_text, index_map = decoded
             for entity_type, pattern in self._active_patterns():
                 for m in pattern.finditer(decoded_text):
-                    start, end = index_map[m.start()], index_map[m.end()]
+                    start, end = _map_span(index_map, m.start(), m.end())
                     if end > start:
                         spans.append((entity_type, start, end))
 
@@ -687,7 +741,7 @@ class PIIFilter:
             ):
                 if r.score < self.min_score:
                     continue
-                start, end = index_map[r.start], index_map[r.end]
+                start, end = _map_span(index_map, r.start, r.end)
                 if end <= start or (r.entity_type, start, end) in seen:
                     continue
                 seen.add((r.entity_type, start, end))

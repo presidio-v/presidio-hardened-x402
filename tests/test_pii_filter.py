@@ -782,3 +782,80 @@ class TestCharRefBypass:
         from presidio_x402.pii_filter import _decode_for_matching
 
         assert _decode_for_matching("https://x.test/plain/path?a=1&b=2") is None
+
+
+class TestNormaliseAfterDecode:
+    """Audit 2026-11-01 #8: decoded text was matched without normalisation.
+
+    The caller's text is normalised once, then decoded. Through v0.16.0 the
+    decoded output was not normalised again, so PII that only becomes matchable
+    after normalisation (an escaped fullwidth ``@``, zero-width space, non-ASCII
+    hyphen or Cyrillic homoglyph) passed. Every case below returned no entities
+    on v0.16.0.
+    """
+
+    def setup_method(self):
+        self.filt = PIIFilter(mode="regex")
+
+    @pytest.mark.parametrize(
+        ("text", "entity", "span"),
+        [
+            # percent-escaped U+FF20 FULLWIDTH COMMERCIAL AT
+            (
+                "https://x.test/u?e=alice%EF%BC%A0example.com",
+                "EMAIL_ADDRESS",
+                "alice%EF%BC%A0example.com",
+            ),
+            # character reference for U+FF20
+            ("https://x.test/u?e=alice&#xFF20;example.com", "EMAIL_ADDRESS", None),
+            # percent-escaped U+200B ZERO WIDTH SPACE inside an SSN
+            ("https://x.test/?ssn=123-45%E2%80%8B-6789", "US_SSN", "123-45%E2%80%8B-6789"),
+            # percent-escaped U+2011 NON-BREAKING HYPHEN as an SSN separator
+            ("https://x.test/?ssn=123%E2%80%9145-6789", "US_SSN", "123%E2%80%9145-6789"),
+            # percent-escaped Cyrillic 'а' in the domain
+            ("https://x.test/?e=alice@ex%D0%B0mple.com", "EMAIL_ADDRESS", None),
+            # zero-width space splitting a card number
+            ("card 4111%E2%80%8B1111 1111 1111", "CREDIT_CARD", "4111%E2%80%8B1111 1111 1111"),
+        ],
+    )
+    def test_pii_hidden_behind_encoded_normalisable_chars_is_caught(self, text, entity, span):
+        redacted, entities = self.filt.scan_and_redact(text)
+        hits = [e for e in entities if e.entity_type == entity]
+        assert len(hits) == 1, (text, entities)
+        (hit,) = hits
+        assert text[hit.start : hit.end] == hit.original_text
+        if span is not None:
+            assert hit.original_text == span
+        assert redacted == text[: hit.start] + "<REDACTED>" + text[hit.end :]
+
+    def test_benign_encoded_fullwidth_text_is_returned_unchanged(self):
+        text = "https://x.test/caf%EF%BD%85/menu"  # fullwidth 'e', no PII
+        assert self.filt.scan_and_redact(text) == (text, [])
+
+    def test_index_map_stays_monotone_and_bounded_through_normalisation(self):
+        from presidio_x402.pii_filter import _decode_for_matching
+
+        for text in (
+            "alice%EF%BC%A0example.com",
+            "%E2%80%8B%E2%80%8B",
+            "%EF%AC%81rm",  # U+FB01 LATIN SMALL LIGATURE FI expands to two chars
+            "e%CC%81%40x",  # combining acute composes with its starter
+            "&#xFF20;&#x200B;",
+        ):
+            decoded = _decode_for_matching(text)
+            assert decoded is not None, text
+            body, index_map = decoded
+            assert len(index_map) == len(body) + 1
+            assert index_map[-1] == len(text)
+            assert all(a <= b for a, b in zip(index_map, index_map[1:], strict=False)), text
+
+    def test_match_ending_inside_an_expansion_covers_the_whole_source(self):
+        """``ﬁ`` (one escape run) normalises to ``fi``; a match that ends after
+        ``f`` must still redact the whole escape run, never leave a tail."""
+        from presidio_x402.pii_filter import _decode_for_matching, _map_span
+
+        text = "x%EF%AC%81y"
+        body, index_map = _decode_for_matching(text)
+        assert body == "xfiy"
+        assert _map_span(index_map, 1, 2) == (1, len(text) - 1)  # 'f' -> whole run
+        assert _map_span(index_map, 0, 1) == (0, 1)
