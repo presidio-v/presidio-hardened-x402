@@ -1,0 +1,226 @@
+{
+  "seed": 42,
+  "note": "distinct_literals counts exact strings (so 'John Smith' and 'john-smith' are two literals). The large pool keeps the default surface-form classes; corpus_seed42 gives what the 2,000-sample corpus actually draws.",
+  "large_pool_target_per_class": 500,
+  "by_entity_type": {
+    "EMAIL_ADDRESS": {
+      "default_pool": {
+        "distinct_literals": 10,
+        "distinct_underlying_values": 10,
+        "distinct_surface_form_classes": 5,
+        "literals_per_class": {
+          "bare": 6,
+          "complex": 1,
+          "mailto": 1,
+          "numeric_local": 1,
+          "uppercase": 1
+        },
+        "corpus_seed42": {
+          "labels": 313,
+          "distinct_literals_used": 10,
+          "distinct_classes_used": 5,
+          "max_labels_per_literal": 39
+        }
+      },
+      "large_pool": {
+        "distinct_literals": 2500,
+        "distinct_surface_form_classes": 5,
+        "literals_per_class": {
+          "bare": 500,
+          "complex": 500,
+          "mailto": 500,
+          "numeric_local": 500,
+          "uppercase": 500
+        },
+        "corpus_seed42": {
+          "labels": 313,
+          "distinct_literals_used": 274,
+          "distinct_classes_used": 5,
+          "max_labels_per_literal": 3
+        }
+      }
+    },
+    "PERSON": {
+      "default_pool": {
+        "distinct_literals": 11,
+        "distinct_underlying_values": 5,
+        "distinct_surface_form_classes": 6,
+        "literals_per_class": {
+          "abbreviated": 1,
+          "first_only": 1,
+          "full_name": 5,
+          "last_first": 1,
+          "slug": 2,
+          "underscore": 1
+        },
+        "corpus_seed42": {
+          "labels": 321,
+          "distinct_literals_used": 11,
+          "distinct_classes_used": 6,
+          "max_labels_per_literal": 35
+        }
+      },
+      "large_pool": {
+        "distinct_literals": 2616,
+        "distinct_surface_form_classes": 6,
+        "literals_per_class": {
+          "abbreviated": 500,
+          "first_only": 116,
+          "full_name": 500,
+          "last_first": 500,
+          "slug": 500,
+          "underscore": 500
+        },
+        "corpus_seed42": {
+          "labels": 321,
+          "distinct_literals_used": 286,
+          "distinct_classes_used": 6,
+          "max_labels_per_literal": 4
+        }
+      }
+    },
+    "PHONE_NUMBER": {
+      "default_pool": {
+        "distinct_literals": 7,
+        "distinct_underlying_values": 3,
+        "distinct_surface_form_classes": 4,
+        "literals_per_class": {
+          "dashes": 3,
+          "dots": 1,
+          "international": 1,
+          "parens": 2
+        },
+        "corpus_seed42": {
+          "labels": 32,
+          "distinct_literals_used": 7,
+          "distinct_classes_used": 4,
+          "max_labels_per_literal": 8
+        }
+      },
+      "large_pool": {
+        "distinct_literals": 2000,
+        "distinct_surface_form_classes": 4,
+        "literals_per_class": {
+          "dashes": 500,
+          "dots": 500,
+          "international": 500,
+          "parens": 500
+        },
+        "corpus_seed42": {
+          "labels": 32,
+          "distinct_literals_used": 32,
+          "distinct_classes_used": 4,
+          "max_labels_per_literal": 1
+        }
+      }
+    },
+    "US_SSN": {
+      "default_pool": {
+        "distinct_literals": 5,
+        "distinct_underlying_values": 3,
+        "distinct_surface_form_classes": 3,
+        "literals_per_class": {
+          "dashes": 3,
+          "no_sep": 1,
+          "spaces": 1
+        },
+        "corpus_seed42": {
+          "labels": 85,
+          "distinct_literals_used": 5,
+          "distinct_classes_used": 3,
+          "max_labels_per_literal": 23
+        }
+      },
+      "large_pool": {
+        "distinct_literals": 1500,
+        "distinct_surface_form_classes": 3,
+        "literals_per_class": {
+          "dashes": 500,
+          "no_sep": 500,
+          "spaces": 500
+        },
+        "corpus_seed42": {
+          "labels": 85,
+          "distinct_literals_used": 82,
+          "distinct_classes_used": 3,
+          "max_labels_per_literal": 2
+        }
+      }
+    },
+    "CREDIT_CARD": {
+      "default_pool": {
+        "distinct_literals": 5,
+        "distinct_underlying_values": 5,
+        "distinct_surface_form_classes": 4,
+        "literals_per_class": {
+          "amex": 1,
+          "discover": 1,
+          "mastercard": 1,
+          "visa": 2
+        },
+        "corpus_seed42": {
+          "labels": 28,
+          "distinct_literals_used": 5,
+          "distinct_classes_used": 4,
+          "max_labels_per_literal": 11
+        }
+      },
+      "large_pool": {
+        "distinct_literals": 2000,
+        "distinct_surface_form_classes": 4,
+        "literals_per_class": {
+          "amex": 500,
+          "discover": 500,
+          "mastercard": 500,
+          "visa": 500
+        },
+        "corpus_seed42": {
+          "labels": 28,
+          "distinct_literals_used": 28,
+          "distinct_classes_used": 4,
+          "max_labels_per_literal": 1
+        }
+      }
+    },
+    "IBAN_CODE": {
+      "default_pool": {
+        "distinct_literals": 5,
+        "distinct_underlying_values": 5,
+        "distinct_surface_form_classes": 5,
+        "literals_per_class": {
+          "de": 1,
+          "es": 1,
+          "fr": 1,
+          "gb": 1,
+          "nl": 1
+        },
+        "corpus_seed42": {
+          "labels": 96,
+          "distinct_literals_used": 5,
+          "distinct_classes_used": 5,
+          "max_labels_per_literal": 26
+        }
+      },
+      "large_pool": {
+        "distinct_literals": 2500,
+        "distinct_surface_form_classes": 5,
+        "literals_per_class": {
+          "de": 500,
+          "es": 500,
+          "fr": 500,
+          "gb": 500,
+          "nl": 500
+        },
+        "corpus_seed42": {
+          "labels": 96,
+          "distinct_literals_used": 95,
+          "distinct_classes_used": 5,
+          "max_labels_per_literal": 2
+        }
+      }
+    }
+  },
+  "large_pool_not_injected": {
+    "IP_ADDRESS": 500
+  }
+}

@@ -8,6 +8,8 @@ Usage::
     python -m corpus.generate                  # writes corpus.jsonl + corpus_meta.json
     python -m corpus.generate --seed 99        # reproducible with custom seed
     python -m corpus.generate --n 500 --out /tmp/small.jsonl
+    python -m corpus.generate --pool large --out corpus/corpus_large.jsonl \
+        --meta corpus/corpus_large_meta.json   # same structure, diverse literal values
 
 Design:
   - 2,000 total samples; ~40% PII-positive by default
@@ -15,6 +17,11 @@ Design:
   - Each PII entity injected in one of 3–5 surface-form variants
   - Ground-truth labels record field, entity_type, start, end, original_text
   - Deterministic given fixed seed (default: 42)
+  - ``--pool large`` keeps every structural choice of the default corpus (templates,
+    fields, entity types, surface-form classes, order) and replaces only the literal
+    value in each slot with a draw from the enlarged pool in ``corpus.pools``. The
+    default pool (``--pool default``) is untouched and reproduces the archived corpus
+    byte-for-byte.
 """
 
 from __future__ import annotations
@@ -25,6 +32,7 @@ import random
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import pools
 from .schema import CorpusSample, EntityLabel
 
 # ---------------------------------------------------------------------------
@@ -33,6 +41,7 @@ from .schema import CorpusSample, EntityLabel
 DEFAULT_SEED = 42
 DEFAULT_N = 2000
 DEFAULT_PII_RATE = 0.40
+POOLS = ("default", "large")
 
 CORPUS_DIR = Path(__file__).parent
 
@@ -432,9 +441,23 @@ def _generate_sample(
     category: str,
     pii_positive: bool,
     pii_rate: float,
+    value_rng: random.Random | None = None,
 ) -> CorpusSample:
-    """Generate a single labeled corpus sample."""
+    """Generate a single labeled corpus sample.
+
+    With *value_rng* set, each picked surface form keeps its class but its literal is
+    replaced by a draw from the enlarged pool. *value_rng* is separate from *rng*, so the
+    structural random stream is identical to the default pool's.
+    """
     labels: list[EntityLabel] = []
+
+    def pick(entity_type: str) -> SurfaceForm:
+        surface = _pick_surface(rng, entity_type)
+        if value_rng is None:
+            return surface
+        return SurfaceForm(
+            name=surface.name, text=pools.draw(value_rng, entity_type, surface.name)
+        )
 
     # --- Decide which fields will carry PII ---
     # Field distribution: URL 35%, description 25%, reason 20%, multi-field 20%
@@ -465,7 +488,7 @@ def _generate_sample(
     if pii_positive and inject_url and url_templates_pii:
         url_tmpl = rng.choice(url_templates_pii)
         entity_type = _pick_entity_type(rng, url_tmpl.compatible_types)
-        surface = _pick_surface(rng, entity_type)
+        surface = pick(entity_type)
         url, label = _fill_template(rng, url_tmpl, entity_type, surface)
         if label:
             labels.append(label)
@@ -482,7 +505,7 @@ def _generate_sample(
     if pii_positive and inject_desc and desc_templates_pii:
         desc_tmpl = rng.choice(desc_templates_pii)
         entity_type = _pick_entity_type(rng, desc_tmpl.compatible_types)
-        surface = _pick_surface(rng, entity_type)
+        surface = pick(entity_type)
         desc, label = _fill_template(rng, desc_tmpl, entity_type, surface)
         if label:
             labels.append(label)
@@ -499,7 +522,7 @@ def _generate_sample(
     if pii_positive and inject_reason and reason_templates_pii:
         reason_tmpl = rng.choice(reason_templates_pii)
         entity_type = _pick_entity_type(rng, reason_tmpl.compatible_types)
-        surface = _pick_surface(rng, entity_type)
+        surface = pick(entity_type)
         reason, label = _fill_template(rng, reason_tmpl, entity_type, surface)
         if label:
             labels.append(label)
@@ -530,6 +553,7 @@ def generate_corpus(
     n: int = DEFAULT_N,
     pii_rate: float = DEFAULT_PII_RATE,
     seed: int = DEFAULT_SEED,
+    pool: str = "default",
 ) -> list[CorpusSample]:
     """Generate a reproducible synthetic corpus of *n* labeled x402 metadata samples.
 
@@ -541,13 +565,24 @@ def generate_corpus(
         Fraction of samples that should be PII-positive (0.0–1.0).
     seed:
         Random seed for reproducibility.
+    pool:
+        ``"default"`` (the archived literal lists) or ``"large"`` (same structure, literal
+        values drawn from ``corpus.pools``).
 
     Returns
     -------
     list[CorpusSample]
         The generated corpus; PII-positive and clean samples are shuffled together.
     """
+    if pool not in POOLS:
+        raise ValueError(f"pool must be one of {POOLS}, got {pool!r}")
     rng = random.Random(seed)  # noqa: S311 - deterministic synthetic corpus generation
+    # Separate stream for literal values so the structural stream above is unchanged.
+    value_rng = (
+        random.Random(seed + 1_000_003)  # noqa: S311 - deterministic synthetic corpus
+        if pool == "large"
+        else None
+    )
 
     # Determine per-category counts
     category_counts: dict[str, int] = {}
@@ -571,7 +606,7 @@ def generate_corpus(
 
         for pii_positive in pii_flags:
             sample_id = f"syn-{global_idx:05d}"
-            sample = _generate_sample(rng, sample_id, cat, pii_positive, pii_rate)
+            sample = _generate_sample(rng, sample_id, cat, pii_positive, pii_rate, value_rng)
             samples.append(sample)
             global_idx += 1
 
@@ -663,12 +698,21 @@ def main() -> None:
         help="Fraction of PII-positive samples (0–1)",
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    parser.add_argument(
+        "--pool",
+        choices=POOLS,
+        default="default",
+        help="Literal-value pool: default (archived corpus) or large (diverse values)",
+    )
     parser.add_argument("--out", type=Path, default=CORPUS_DIR / "corpus.jsonl")
     parser.add_argument("--meta", type=Path, default=CORPUS_DIR / "corpus_meta.json")
     args = parser.parse_args()
 
-    print(f"Generating {args.n} samples (seed={args.seed}, pii_rate={args.pii_rate})...")
-    samples = generate_corpus(n=args.n, pii_rate=args.pii_rate, seed=args.seed)
+    print(
+        f"Generating {args.n} samples (seed={args.seed}, pii_rate={args.pii_rate}, "
+        f"pool={args.pool})..."
+    )
+    samples = generate_corpus(n=args.n, pii_rate=args.pii_rate, seed=args.seed, pool=args.pool)
 
     write_corpus(samples, args.out)
     meta = write_meta(samples, args.meta)

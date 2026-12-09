@@ -1,0 +1,121 @@
+{
+  "config": {
+    "mode": "nlp",
+    "min_score": 0.5,
+    "seed": 42
+  },
+  "default": {
+    "by_form": {
+      "abbreviated": {
+        "tp": 0,
+        "n": 25,
+        "recall": 0.0,
+        "distinct_literals": 1
+      },
+      "first_only": {
+        "tp": 0,
+        "n": 25,
+        "recall": 0.0,
+        "distinct_literals": 1
+      },
+      "full_name": {
+        "tp": 125,
+        "n": 146,
+        "recall": 0.856,
+        "distinct_literals": 5
+      },
+      "last_first": {
+        "tp": 14,
+        "n": 32,
+        "recall": 0.438,
+        "distinct_literals": 1
+      },
+      "slug": {
+        "tp": 38,
+        "n": 65,
+        "recall": 0.585,
+        "distinct_literals": 2
+      },
+      "underscore": {
+        "tp": 0,
+        "n": 28,
+        "recall": 0.0,
+        "distinct_literals": 1
+      }
+    },
+    "by_field": {
+      "description": {
+        "tp": 105,
+        "n": 142,
+        "recall": 0.739
+      },
+      "reason": {
+        "tp": 12,
+        "n": 16,
+        "recall": 0.75
+      },
+      "resource_url": {
+        "tp": 60,
+        "n": 163,
+        "recall": 0.368
+      }
+    }
+  },
+  "large": {
+    "by_form": {
+      "abbreviated": {
+        "tp": 0,
+        "n": 25,
+        "recall": 0.0,
+        "distinct_literals": 25
+      },
+      "first_only": {
+        "tp": 10,
+        "n": 25,
+        "recall": 0.4,
+        "distinct_literals": 25
+      },
+      "full_name": {
+        "tp": 112,
+        "n": 146,
+        "recall": 0.767,
+        "distinct_literals": 118
+      },
+      "last_first": {
+        "tp": 12,
+        "n": 32,
+        "recall": 0.375,
+        "distinct_literals": 30
+      },
+      "slug": {
+        "tp": 22,
+        "n": 65,
+        "recall": 0.338,
+        "distinct_literals": 60
+      },
+      "underscore": {
+        "tp": 0,
+        "n": 28,
+        "recall": 0.0,
+        "distinct_literals": 28
+      }
+    },
+    "by_field": {
+      "description": {
+        "tp": 90,
+        "n": 142,
+        "recall": 0.634
+      },
+      "reason": {
+        "tp": 11,
+        "n": 16,
+        "recall": 0.688
+      },
+      "resource_url": {
+        "tp": 55,
+        "n": 163,
+        "recall": 0.337
+      }
+    }
+  }
+}

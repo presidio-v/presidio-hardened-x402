@@ -67,3 +67,17 @@ experiments/results/*
 !experiments/results/person_breakdown.json
 !experiments/results/live_demo.json
 !experiments/results/surface_form_probe.json
+!experiments/results/surface_form_probe_v0151.json
+!experiments/results/surface_form_probe_v0151_regex.json
+!experiments/results/corpus_pool_sizes.json
+!experiments/results/robustness_large_pool.json
+!experiments/results/type_agnostic_comparison.json
+!experiments/results/type_agnostic_predictions_*.jsonl
+!experiments/results/transmission_results_*.json
+!experiments/results/transmission_summary_*.md
+!experiments/results/live_demo_v0151.json
+!experiments/results/latency_results_v0151.json
+!experiments/results/baseline_latency_v0151.json
+!experiments/results/person_forms_large_pool.json
+!experiments/results/sweep_results_v0151.jsonl
+!experiments/results/fig_minscore_sweep.pdf

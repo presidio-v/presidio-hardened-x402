@@ -4,9 +4,9 @@
 
 Reproduces the controlled-demonstration table in the live data study. Each case is a
 metadata triple whose *field structure* is taken from an endpoint observed during the
-2026-04-04 HTTP probe of the v0.2.1 live data study, with a realistic but
-non-real entity value planted where real caller data would appear. No live traffic and
-no real user data is involved.
+2026-04-04 HTTP probe of the live data study (deposited as ``data/scan_results.jsonl``),
+with a realistic but non-real entity value planted where real caller data would appear.
+No live traffic and no real user data is involved.
 
 The probe recorded only the ``resource``/``description`` strings the endpoints actually
 returned; the planted values here model what those fields would carry once a caller
@@ -75,9 +75,10 @@ class DemoCase:
     fields: dict[str, str] = field(default_factory=dict)
 
 
-# Field structures taken from endpoints observed in the 2026-04-04 probe; planted
-# values are synthetic. `ip-info`, `whois` and `password-strength` are fatihai
-# endpoints seen live; the user-data, medical and billing cases model the
+# Field structures taken from endpoints observed in the 2026-04-04 probe
+# (data/scan_results.jsonl); planted values are synthetic. `ip-info`, `whois` and
+# `password-strength` are fatihai endpoints seen live; the user-data, medical and billing
+# cases model the
 # path-segment pattern (P3) documented in the probe's structural analysis.
 DEMO_CASES: list[DemoCase] = [
     DemoCase(
