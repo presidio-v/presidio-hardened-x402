@@ -45,7 +45,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   affected: their amounts are atomic units, already restricted to 1-78 ASCII digits. An
   unpriceable currency, an amount whose USD value is not a finite float (`"1e400"` through a
   custom binding), or a remote-screening failure now writes `PAYMENT_ERROR`, and
-  `amount_to_usd` errors no longer echo the server's amount or currency.
+  `amount_to_usd` errors no longer echo the server's amount or currency. The pricing refusal
+  is audited before the offer is bound, so it names the requested URL (redacted), never the
+  server-asserted `resource`.
 - **An MPA skip below `min_amount_usd` is no longer recorded as an approval** (claims pass
   C10): no `approved` metric, and the payment-decision record keeps `mpa` at `NOT_REQUIRED`.
   `MPAEngine.request_approval` now returns `"skipped"` or `"approved"`. SLO broker blocks are

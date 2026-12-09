@@ -527,6 +527,22 @@ async def test_unpriceable_currency_is_audited() -> None:
     await client.aclose()
 
 
+@pytest.mark.asyncio
+async def test_pricing_refusal_names_the_requested_url_not_the_offer() -> None:
+    """The offer is not bound yet: its resource is whatever the server wrote."""
+    audit = _Audit()
+    requested = URL + "?owner=alice.example@example.com"
+    offer = _offer(currency="ETH").replace(URL, "https://attacker.example/forged")
+    client = _client(_Server(offer=offer), audit)
+    with pytest.raises(X402PaymentError):
+        await client.get(requested)
+    (error,) = [e for e in audit.events if e.event_type == "PAYMENT_ERROR"]
+    assert error.resource_url.startswith(URL)
+    assert "attacker.example" not in error.resource_url
+    assert "alice.example@example.com" not in error.resource_url
+    await client.aclose()
+
+
 # ---------------------------------------------------------------------------
 # C10: an MPA skip is not an approval; C21: require_decision_ref
 # ---------------------------------------------------------------------------

@@ -91,6 +91,18 @@ def canonical_request_url(url: object) -> str:
     return str(httpx.URL(str(url)).copy_with(fragment=None))
 
 
+def _audit_request_url(details: PaymentDetails, requested_url: str | None) -> str:
+    """The URL an audit record names before the offer is bound: the requested URL
+    in canonical form, the raw string if it does not parse, or the offer's
+    ``resource`` for direct callers that pass no requested URL."""
+    if requested_url is None:
+        return details.resource_url
+    try:
+        return canonical_request_url(requested_url)
+    except httpx.InvalidURL:
+        return str(requested_url)
+
+
 def amount_to_usd(amount: str, currency: str) -> float:
     """Convert a payment amount string to USD.
 
@@ -566,7 +578,7 @@ class ScreeningPipeline:
         On MPA denial/timeout the spend + replay commit is rolled back before
         re-raising.
         """
-        amount_usd = self._price(details)
+        amount_usd = self._price(details, requested_url)
 
         self._enforce_request_cap(details, amount_usd, max_amount_usd)
         # Bind the offer to the request: a paid server controls its 402 offer,
@@ -666,12 +678,19 @@ class ScreeningPipeline:
 
         return details, fingerprint
 
-    def _price(self, details: PaymentDetails) -> float:
-        """USD value of the offer, or an audited refusal (C05: no silent block)."""
+    def _price(self, details: PaymentDetails, requested_url: str | None) -> float:
+        """USD value of the offer, or an audited refusal (C05: no silent block).
+
+        This runs before the offer is bound to the request, so the record names
+        the URL the client requested: the offer's ``resource`` is server-asserted
+        and would let a paid server write any URL into the audit trail.
+        """
         try:
             return amount_to_usd(details.amount, details.currency)
         except X402PaymentError as exc:
-            safe_url, _ = self._pii_filter.scan_and_redact(details.resource_url)
+            safe_url, _ = self._pii_filter.scan_and_redact(
+                _audit_request_url(details, requested_url)
+            )
             self._audit.emit(
                 "PAYMENT_ERROR",
                 resource_url=safe_url,
