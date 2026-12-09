@@ -133,9 +133,9 @@ def main() -> None:
 
     samples = generate_corpus()
     # The bounds and the "at most one gold span per field" premise rest on this.
-    assert all(len({g.field for g in s.labels}) == len(s.labels) for s in samples), (
-        "a field carries more than one gold span"
-    )
+    # An explicit raise, not assert: the premise must hold under python -O too.
+    if any(len({g.field for g in s.labels}) != len(s.labels) for s in samples):
+        raise ValueError("a field carries more than one gold span")
 
     result: dict = {
         "corpus": "seed-42 default pool, 2,000 samples, 875 gold spans",
