@@ -1,0 +1,370 @@
+{
+  "corpus": "seed-42 default pool, 2,000 samples, 875 gold spans",
+  "definition": "Type-agnostic: a gold span is recalled if any prediction in the same field overlaps it; a prediction is precise if it overlaps any gold span in the same field. Typed: experiments/evaluate.py (type must agree, partial overlap, one-to-one).",
+  "bounds_from_deposited_aggregates": {
+    "presidio_nlp_all6_min0.5": {
+      "source": "experiments/results/sweep_results_v3.jsonl",
+      "typed": {
+        "tp": 730,
+        "fp": 21,
+        "fn": 145
+      },
+      "precision": [
+        0.972,
+        1.0
+      ],
+      "recall": [
+        0.8343,
+        0.8583
+      ],
+      "f1": [
+        0.8979,
+        0.9237
+      ]
+    },
+    "piiranha_mapped_labels_min0.4": {
+      "source": "experiments/results/baseline_comparison.json (best_piiranha)",
+      "caveat": "Covers only the six mapped Piiranha labels; predictions under unmapped labels (e.g. USERNAME on email addresses) were dropped before the aggregates were written and can only be scored by re-running the model.",
+      "typed": {
+        "tp": 207,
+        "fp": 47,
+        "fn": 668
+      },
+      "precision": [
+        0.815,
+        1.0
+      ],
+      "recall": [
+        0.2366,
+        0.2903
+      ],
+      "f1": [
+        0.3667,
+        0.45
+      ]
+    }
+  },
+  "detectors": {
+    "presidio_regex_all6": {
+      "typed": {
+        "micro_precision": 1.0,
+        "micro_recall": 0.6251,
+        "micro_f1": 0.7693
+      },
+      "type_agnostic": {
+        "precision": 1.0,
+        "recall": 0.6251,
+        "f1": 0.7693,
+        "n_gold": 875,
+        "gold_recalled": 547,
+        "n_pred": 547,
+        "pred_precise": 547,
+        "recall_by_gold_type": {
+          "CREDIT_CARD": {
+            "recalled": 28,
+            "total": 28,
+            "recall": 1.0
+          },
+          "EMAIL_ADDRESS": {
+            "recalled": 313,
+            "total": 313,
+            "recall": 1.0
+          },
+          "IBAN_CODE": {
+            "recalled": 96,
+            "total": 96,
+            "recall": 1.0
+          },
+          "PERSON": {
+            "recalled": 0,
+            "total": 321,
+            "recall": 0.0
+          },
+          "PHONE_NUMBER": {
+            "recalled": 25,
+            "total": 32,
+            "recall": 0.7812
+          },
+          "US_SSN": {
+            "recalled": 85,
+            "total": 85,
+            "recall": 1.0
+          }
+        },
+        "precision_by_pred_label": {
+          "CREDIT_CARD": {
+            "precise": 28,
+            "total": 28,
+            "precision": 1.0
+          },
+          "EMAIL_ADDRESS": {
+            "precise": 313,
+            "total": 313,
+            "precision": 1.0
+          },
+          "IBAN_CODE": {
+            "precise": 96,
+            "total": 96,
+            "precision": 1.0
+          },
+          "PHONE_NUMBER": {
+            "precise": 25,
+            "total": 25,
+            "precision": 1.0
+          },
+          "US_SSN": {
+            "precise": 85,
+            "total": 85,
+            "precision": 1.0
+          }
+        }
+      },
+      "predictions": "experiments/results/type_agnostic_predictions_presidio_regex_all6.jsonl"
+    },
+    "presidio_nlp_all6_min0.5": {
+      "typed": {
+        "micro_precision": 0.972,
+        "micro_recall": 0.8343,
+        "micro_f1": 0.8979
+      },
+      "type_agnostic": {
+        "precision": 1.0,
+        "recall": 0.8354,
+        "f1": 0.9103,
+        "n_gold": 875,
+        "gold_recalled": 731,
+        "n_pred": 751,
+        "pred_precise": 751,
+        "recall_by_gold_type": {
+          "CREDIT_CARD": {
+            "recalled": 28,
+            "total": 28,
+            "recall": 1.0
+          },
+          "EMAIL_ADDRESS": {
+            "recalled": 313,
+            "total": 313,
+            "recall": 1.0
+          },
+          "IBAN_CODE": {
+            "recalled": 96,
+            "total": 96,
+            "recall": 1.0
+          },
+          "PERSON": {
+            "recalled": 177,
+            "total": 321,
+            "recall": 0.5514
+          },
+          "PHONE_NUMBER": {
+            "recalled": 32,
+            "total": 32,
+            "recall": 1.0
+          },
+          "US_SSN": {
+            "recalled": 85,
+            "total": 85,
+            "recall": 1.0
+          }
+        },
+        "precision_by_pred_label": {
+          "CREDIT_CARD": {
+            "precise": 28,
+            "total": 28,
+            "precision": 1.0
+          },
+          "EMAIL_ADDRESS": {
+            "precise": 313,
+            "total": 313,
+            "precision": 1.0
+          },
+          "IBAN_CODE": {
+            "precise": 96,
+            "total": 96,
+            "precision": 1.0
+          },
+          "PERSON": {
+            "precise": 198,
+            "total": 198,
+            "precision": 1.0
+          },
+          "PHONE_NUMBER": {
+            "precise": 31,
+            "total": 31,
+            "precision": 1.0
+          },
+          "US_SSN": {
+            "precise": 85,
+            "total": 85,
+            "precision": 1.0
+          }
+        }
+      },
+      "predictions": "experiments/results/type_agnostic_predictions_presidio_nlp_all6_min0.5.jsonl"
+    },
+    "piiranha_min0.4": {
+      "typed": {
+        "micro_precision": 0.815,
+        "micro_recall": 0.2366,
+        "micro_f1": 0.3667
+      },
+      "type_agnostic_mapped_labels": {
+        "precision": 0.9961,
+        "recall": 0.2366,
+        "f1": 0.3823,
+        "n_gold": 875,
+        "gold_recalled": 207,
+        "n_pred": 254,
+        "pred_precise": 253,
+        "recall_by_gold_type": {
+          "CREDIT_CARD": {
+            "recalled": 17,
+            "total": 28,
+            "recall": 0.6071
+          },
+          "EMAIL_ADDRESS": {
+            "recalled": 1,
+            "total": 313,
+            "recall": 0.0032
+          },
+          "IBAN_CODE": {
+            "recalled": 0,
+            "total": 96,
+            "recall": 0.0
+          },
+          "PERSON": {
+            "recalled": 99,
+            "total": 321,
+            "recall": 0.3084
+          },
+          "PHONE_NUMBER": {
+            "recalled": 32,
+            "total": 32,
+            "recall": 1.0
+          },
+          "US_SSN": {
+            "recalled": 58,
+            "total": 85,
+            "recall": 0.6824
+          }
+        },
+        "precision_by_pred_label": {
+          "CREDITCARDNUMBER": {
+            "precise": 17,
+            "total": 17,
+            "precision": 1.0
+          },
+          "EMAIL": {
+            "precise": 1,
+            "total": 2,
+            "precision": 0.5
+          },
+          "GIVENNAME": {
+            "precise": 97,
+            "total": 97,
+            "precision": 1.0
+          },
+          "SOCIALNUM": {
+            "precise": 58,
+            "total": 58,
+            "precision": 1.0
+          },
+          "SURNAME": {
+            "precise": 48,
+            "total": 48,
+            "precision": 1.0
+          },
+          "TELEPHONENUM": {
+            "precise": 32,
+            "total": 32,
+            "precision": 1.0
+          }
+        }
+      },
+      "type_agnostic_all_labels": {
+        "precision": 0.7679,
+        "recall": 0.5143,
+        "f1": 0.616,
+        "n_gold": 875,
+        "gold_recalled": 450,
+        "n_pred": 767,
+        "pred_precise": 589,
+        "recall_by_gold_type": {
+          "CREDIT_CARD": {
+            "recalled": 17,
+            "total": 28,
+            "recall": 0.6071
+          },
+          "EMAIL_ADDRESS": {
+            "recalled": 161,
+            "total": 313,
+            "recall": 0.5144
+          },
+          "IBAN_CODE": {
+            "recalled": 0,
+            "total": 96,
+            "recall": 0.0
+          },
+          "PERSON": {
+            "recalled": 166,
+            "total": 321,
+            "recall": 0.5171
+          },
+          "PHONE_NUMBER": {
+            "recalled": 32,
+            "total": 32,
+            "recall": 1.0
+          },
+          "US_SSN": {
+            "recalled": 74,
+            "total": 85,
+            "recall": 0.8706
+          }
+        },
+        "precision_by_pred_label": {
+          "CREDITCARDNUMBER": {
+            "precise": 17,
+            "total": 17,
+            "precision": 1.0
+          },
+          "EMAIL": {
+            "precise": 1,
+            "total": 2,
+            "precision": 0.5
+          },
+          "GIVENNAME": {
+            "precise": 97,
+            "total": 97,
+            "precision": 1.0
+          },
+          "SOCIALNUM": {
+            "precise": 58,
+            "total": 58,
+            "precision": 1.0
+          },
+          "SURNAME": {
+            "precise": 48,
+            "total": 48,
+            "precision": 1.0
+          },
+          "TAXNUM": {
+            "precise": 16,
+            "total": 16,
+            "precision": 1.0
+          },
+          "TELEPHONENUM": {
+            "precise": 32,
+            "total": 32,
+            "precision": 1.0
+          },
+          "USERNAME": {
+            "precise": 320,
+            "total": 497,
+            "precision": 0.6439
+          }
+        }
+      },
+      "predictions": "experiments/results/type_agnostic_predictions_piiranha_min0.4.jsonl"
+    }
+  }
+}

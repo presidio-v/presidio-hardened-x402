@@ -1,0 +1,972 @@
+{
+  "nlp_all6_min0.5": {
+    "config": {
+      "corpus_seed": 42,
+      "entities": [
+        "CREDIT_CARD",
+        "EMAIL_ADDRESS",
+        "IBAN_CODE",
+        "PERSON",
+        "PHONE_NUMBER",
+        "US_SSN"
+      ],
+      "min_score": 0.5,
+      "mode": "nlp",
+      "n_samples": 2000,
+      "overlap": "partial"
+    },
+    "pools": {
+      "default": {
+        "case_bootstrap": {
+          "kind": "case",
+          "micro_f1": [
+            0.8819651890536273,
+            0.8979347448180446,
+            0.9131693487952917
+          ],
+          "micro_precision": [
+            0.960170550466603,
+            0.9722572509457755,
+            0.9829788626489918
+          ],
+          "micro_recall": [
+            0.8094194347712906,
+            0.8343057176196033,
+            0.8587573838847921
+          ],
+          "n_bootstrap": 10000,
+          "n_units": 2000,
+          "per_entity_f1": {
+            "CREDIT_CARD": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "EMAIL_ADDRESS": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "IBAN_CODE": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "PERSON": [
+              0.636750936329588,
+              0.6819457402496272,
+              0.7254583863495481
+            ],
+            "PHONE_NUMBER": [
+              0.9433962264150945,
+              0.9850746268656716,
+              1.0
+            ],
+            "US_SSN": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "point": {
+            "micro_f1": 0.8979089790897908,
+            "micro_precision": 0.9720372836218375,
+            "micro_recall": 0.8342857142857143,
+            "per_entity_f1": {
+              "CREDIT_CARD": 1.0,
+              "EMAIL_ADDRESS": 1.0,
+              "IBAN_CODE": 1.0,
+              "PERSON": 0.6820809248554912,
+              "PHONE_NUMBER": 0.9841269841269841,
+              "US_SSN": 1.0
+            }
+          },
+          "seed": 42,
+          "unit": "sample"
+        },
+        "cluster_bootstrap": {
+          "clusters_per_stratum": {
+            "CREDIT_CARD": {
+              "false_positive_strings": 0,
+              "gold_literals": 5
+            },
+            "EMAIL_ADDRESS": {
+              "false_positive_strings": 0,
+              "gold_literals": 10
+            },
+            "IBAN_CODE": {
+              "false_positive_strings": 0,
+              "gold_literals": 5
+            },
+            "PERSON": {
+              "false_positive_strings": 5,
+              "gold_literals": 11
+            },
+            "PHONE_NUMBER": {
+              "false_positive_strings": 0,
+              "gold_literals": 7
+            },
+            "US_SSN": {
+              "false_positive_strings": 0,
+              "gold_literals": 5
+            }
+          },
+          "kind": "cluster",
+          "micro_f1": [
+            0.8491214548896326,
+            0.8982943777637398,
+            0.94169958285651
+          ],
+          "micro_precision": [
+            0.929971571340906,
+            0.9738187254377146,
+            0.9963943389855942
+          ],
+          "micro_recall": [
+            0.7533033499384869,
+            0.8353767358216746,
+            0.9133687166793603
+          ],
+          "n_bootstrap": 10000,
+          "n_units": 48,
+          "per_entity_f1": {
+            "CREDIT_CARD": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "EMAIL_ADDRESS": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "IBAN_CODE": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "PERSON": [
+              0.46383713096291523,
+              0.6806083650190115,
+              0.8295719268671036
+            ],
+            "PHONE_NUMBER": [
+              0.955223880597015,
+              0.9846153846153847,
+              1.0
+            ],
+            "US_SSN": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "point": {
+            "micro_f1": 0.8979089790897908,
+            "micro_precision": 0.9720372836218375,
+            "micro_recall": 0.8342857142857143,
+            "per_entity_f1": {
+              "CREDIT_CARD": 1.0,
+              "EMAIL_ADDRESS": 1.0,
+              "IBAN_CODE": 1.0,
+              "PERSON": 0.6820809248554912,
+              "PHONE_NUMBER": 0.9841269841269841,
+              "US_SSN": 1.0
+            }
+          },
+          "seed": 42,
+          "unit": "distinct literal value, stratified by entity type"
+        },
+        "point": {
+          "micro_f1": 0.8979,
+          "micro_precision": 0.972,
+          "micro_recall": 0.8343,
+          "per_entity": [
+            {
+              "entity_type": "PERSON",
+              "f1": 0.6821,
+              "fn": 144,
+              "fp": 21,
+              "precision": 0.8939,
+              "recall": 0.5514,
+              "tp": 177
+            },
+            {
+              "entity_type": "US_SSN",
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "tp": 85
+            },
+            {
+              "entity_type": "EMAIL_ADDRESS",
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "tp": 313
+            },
+            {
+              "entity_type": "IBAN_CODE",
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "tp": 96
+            },
+            {
+              "entity_type": "CREDIT_CARD",
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "tp": 28
+            },
+            {
+              "entity_type": "PHONE_NUMBER",
+              "f1": 0.9841,
+              "fn": 1,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 0.9688,
+              "tp": 31
+            }
+          ],
+          "sample_f1": 0.931,
+          "sample_fn": 93,
+          "sample_fp": 0,
+          "sample_precision": 1.0,
+          "sample_recall": 0.8708,
+          "sample_tn": 1280,
+          "sample_tp": 627
+        }
+      },
+      "large": {
+        "case_bootstrap": {
+          "kind": "case",
+          "micro_f1": [
+            0.8614372057066555,
+            0.8786271872476104,
+            0.8949320148331273
+          ],
+          "micro_precision": [
+            0.9442933836441807,
+            0.9595827900912647,
+            0.9734748010610079
+          ],
+          "micro_recall": [
+            0.7840084170072981,
+            0.8104046242774566,
+            0.8359733016213319
+          ],
+          "n_bootstrap": 10000,
+          "n_units": 2000,
+          "per_entity_f1": {
+            "CREDIT_CARD": [
+              0.8333333333333333,
+              0.9206349206349206,
+              0.9818181818181818
+            ],
+            "EMAIL_ADDRESS": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "IBAN_CODE": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "PERSON": [
+              0.5720000000000001,
+              0.62124248496994,
+              0.667946442466596
+            ],
+            "PHONE_NUMBER": [
+              0.9433962264150945,
+              0.9850746268656716,
+              1.0
+            ],
+            "US_SSN": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "point": {
+            "micro_f1": 0.8785625774473358,
+            "micro_precision": 0.959404600811908,
+            "micro_recall": 0.8102857142857143,
+            "per_entity_f1": {
+              "CREDIT_CARD": 0.9180327868852458,
+              "EMAIL_ADDRESS": 1.0,
+              "IBAN_CODE": 1.0,
+              "PERSON": 0.6215139442231076,
+              "PHONE_NUMBER": 0.9841269841269841,
+              "US_SSN": 1.0
+            }
+          },
+          "seed": 42,
+          "unit": "sample"
+        },
+        "cluster_bootstrap": {
+          "clusters_per_stratum": {
+            "CREDIT_CARD": {
+              "false_positive_strings": 5,
+              "gold_literals": 28
+            },
+            "EMAIL_ADDRESS": {
+              "false_positive_strings": 0,
+              "gold_literals": 274
+            },
+            "IBAN_CODE": {
+              "false_positive_strings": 0,
+              "gold_literals": 95
+            },
+            "PERSON": {
+              "false_positive_strings": 25,
+              "gold_literals": 286
+            },
+            "PHONE_NUMBER": {
+              "false_positive_strings": 0,
+              "gold_literals": 32
+            },
+            "US_SSN": {
+              "false_positive_strings": 0,
+              "gold_literals": 82
+            }
+          },
+          "kind": "cluster",
+          "micro_f1": [
+            0.8640101201771031,
+            0.878732480195003,
+            0.8925518925518925
+          ],
+          "micro_precision": [
+            0.9450402144772118,
+            0.9595141700404858,
+            0.9727148703956344
+          ],
+          "micro_recall": [
+            0.7873303167420814,
+            0.8105625717566016,
+            0.8329440598216978
+          ],
+          "n_bootstrap": 10000,
+          "n_units": 827,
+          "per_entity_f1": {
+            "CREDIT_CARD": [
+              0.8421052631578948,
+              0.9180327868852458,
+              0.9846153846153847
+            ],
+            "EMAIL_ADDRESS": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "IBAN_CODE": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "PERSON": [
+              0.5649484536082474,
+              0.6222222222222222,
+              0.674116502416672
+            ],
+            "PHONE_NUMBER": [
+              0.9508196721311475,
+              0.9841269841269841,
+              1.0
+            ],
+            "US_SSN": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "point": {
+            "micro_f1": 0.8785625774473358,
+            "micro_precision": 0.959404600811908,
+            "micro_recall": 0.8102857142857143,
+            "per_entity_f1": {
+              "CREDIT_CARD": 0.9180327868852458,
+              "EMAIL_ADDRESS": 1.0,
+              "IBAN_CODE": 1.0,
+              "PERSON": 0.6215139442231076,
+              "PHONE_NUMBER": 0.9841269841269841,
+              "US_SSN": 1.0
+            }
+          },
+          "seed": 42,
+          "unit": "distinct literal value, stratified by entity type"
+        },
+        "point": {
+          "micro_f1": 0.8786,
+          "micro_precision": 0.9594,
+          "micro_recall": 0.8103,
+          "per_entity": [
+            {
+              "entity_type": "PERSON",
+              "f1": 0.6215,
+              "fn": 165,
+              "fp": 25,
+              "precision": 0.8619,
+              "recall": 0.486,
+              "tp": 156
+            },
+            {
+              "entity_type": "US_SSN",
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "tp": 85
+            },
+            {
+              "entity_type": "EMAIL_ADDRESS",
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "tp": 313
+            },
+            {
+              "entity_type": "IBAN_CODE",
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "tp": 96
+            },
+            {
+              "entity_type": "CREDIT_CARD",
+              "f1": 0.918,
+              "fn": 0,
+              "fp": 5,
+              "precision": 0.8485,
+              "recall": 1.0,
+              "tp": 28
+            },
+            {
+              "entity_type": "PHONE_NUMBER",
+              "f1": 0.9841,
+              "fn": 1,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 0.9688,
+              "tp": 31
+            }
+          ],
+          "sample_f1": 0.9181,
+          "sample_fn": 109,
+          "sample_fp": 0,
+          "sample_precision": 1.0,
+          "sample_recall": 0.8486,
+          "sample_tn": 1280,
+          "sample_tp": 611
+        }
+      }
+    },
+    "versions": {
+      "en_core_web_lg": "3.8.0",
+      "presidio-analyzer": "2.2.362",
+      "presidio-hardened-x402": "0.15.1",
+      "spacy": "3.8.14"
+    }
+  },
+  "regex_all6": {
+    "config": {
+      "corpus_seed": 42,
+      "entities": [
+        "CREDIT_CARD",
+        "EMAIL_ADDRESS",
+        "IBAN_CODE",
+        "PERSON",
+        "PHONE_NUMBER",
+        "US_SSN"
+      ],
+      "min_score": null,
+      "mode": "regex",
+      "n_samples": 2000,
+      "overlap": "partial"
+    },
+    "pools": {
+      "default": {
+        "case_bootstrap": {
+          "kind": "case",
+          "micro_f1": [
+            0.7444132421172237,
+            0.7693399574166074,
+            0.7935410557458968
+          ],
+          "micro_precision": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "micro_recall": [
+            0.5928807686486305,
+            0.6251441753171857,
+            0.6577439370693886
+          ],
+          "n_bootstrap": 10000,
+          "n_units": 2000,
+          "per_entity_f1": {
+            "CREDIT_CARD": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "EMAIL_ADDRESS": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "IBAN_CODE": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "PERSON": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "PHONE_NUMBER": [
+              0.7741935483870968,
+              0.8787878787878788,
+              0.9565217391304348
+            ],
+            "US_SSN": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "point": {
+            "micro_f1": 0.7693389592123769,
+            "micro_precision": 1.0,
+            "micro_recall": 0.6251428571428571,
+            "per_entity_f1": {
+              "CREDIT_CARD": 1.0,
+              "EMAIL_ADDRESS": 1.0,
+              "IBAN_CODE": 1.0,
+              "PERSON": 0.0,
+              "PHONE_NUMBER": 0.8771929824561403,
+              "US_SSN": 1.0
+            }
+          },
+          "seed": 42,
+          "unit": "sample"
+        },
+        "cluster_bootstrap": {
+          "clusters_per_stratum": {
+            "CREDIT_CARD": {
+              "false_positive_strings": 0,
+              "gold_literals": 5
+            },
+            "EMAIL_ADDRESS": {
+              "false_positive_strings": 0,
+              "gold_literals": 10
+            },
+            "IBAN_CODE": {
+              "false_positive_strings": 0,
+              "gold_literals": 5
+            },
+            "PERSON": {
+              "false_positive_strings": 0,
+              "gold_literals": 11
+            },
+            "PHONE_NUMBER": {
+              "false_positive_strings": 0,
+              "gold_literals": 7
+            },
+            "US_SSN": {
+              "false_positive_strings": 0,
+              "gold_literals": 5
+            }
+          },
+          "kind": "cluster",
+          "micro_f1": [
+            0.7482317145553206,
+            0.7693389592123769,
+            0.7887328549452371
+          ],
+          "micro_precision": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "micro_recall": [
+            0.5977397919876734,
+            0.6251428571428571,
+            0.6511634185544226
+          ],
+          "n_bootstrap": 10000,
+          "n_units": 43,
+          "per_entity_f1": {
+            "CREDIT_CARD": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "EMAIL_ADDRESS": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "IBAN_CODE": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "PERSON": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "PHONE_NUMBER": [
+              0.5714285714285715,
+              0.8813559322033898,
+              1.0
+            ],
+            "US_SSN": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "point": {
+            "micro_f1": 0.7693389592123769,
+            "micro_precision": 1.0,
+            "micro_recall": 0.6251428571428571,
+            "per_entity_f1": {
+              "CREDIT_CARD": 1.0,
+              "EMAIL_ADDRESS": 1.0,
+              "IBAN_CODE": 1.0,
+              "PERSON": 0.0,
+              "PHONE_NUMBER": 0.8771929824561403,
+              "US_SSN": 1.0
+            }
+          },
+          "seed": 42,
+          "unit": "distinct literal value, stratified by entity type"
+        },
+        "point": {
+          "micro_f1": 0.7693,
+          "micro_precision": 1.0,
+          "micro_recall": 0.6251,
+          "per_entity": [
+            {
+              "entity_type": "PERSON",
+              "f1": 0.0,
+              "fn": 321,
+              "fp": 0,
+              "precision": 0.0,
+              "recall": 0.0,
+              "tp": 0
+            },
+            {
+              "entity_type": "US_SSN",
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "tp": 85
+            },
+            {
+              "entity_type": "EMAIL_ADDRESS",
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "tp": 313
+            },
+            {
+              "entity_type": "IBAN_CODE",
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "tp": 96
+            },
+            {
+              "entity_type": "CREDIT_CARD",
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "tp": 28
+            },
+            {
+              "entity_type": "PHONE_NUMBER",
+              "f1": 0.8772,
+              "fn": 7,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 0.7812,
+              "tp": 25
+            }
+          ],
+          "sample_f1": 0.8089,
+          "sample_fn": 231,
+          "sample_fp": 0,
+          "sample_precision": 1.0,
+          "sample_recall": 0.6792,
+          "sample_tn": 1280,
+          "sample_tp": 489
+        }
+      },
+      "large": {
+        "case_bootstrap": {
+          "kind": "case",
+          "micro_f1": [
+            0.7444132421172237,
+            0.7693399574166074,
+            0.7935410557458968
+          ],
+          "micro_precision": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "micro_recall": [
+            0.5928807686486305,
+            0.6251441753171857,
+            0.6577439370693886
+          ],
+          "n_bootstrap": 10000,
+          "n_units": 2000,
+          "per_entity_f1": {
+            "CREDIT_CARD": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "EMAIL_ADDRESS": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "IBAN_CODE": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "PERSON": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "PHONE_NUMBER": [
+              0.7741935483870968,
+              0.8787878787878788,
+              0.9565217391304348
+            ],
+            "US_SSN": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "point": {
+            "micro_f1": 0.7693389592123769,
+            "micro_precision": 1.0,
+            "micro_recall": 0.6251428571428571,
+            "per_entity_f1": {
+              "CREDIT_CARD": 1.0,
+              "EMAIL_ADDRESS": 1.0,
+              "IBAN_CODE": 1.0,
+              "PERSON": 0.0,
+              "PHONE_NUMBER": 0.8771929824561403,
+              "US_SSN": 1.0
+            }
+          },
+          "seed": 42,
+          "unit": "sample"
+        },
+        "cluster_bootstrap": {
+          "clusters_per_stratum": {
+            "CREDIT_CARD": {
+              "false_positive_strings": 0,
+              "gold_literals": 28
+            },
+            "EMAIL_ADDRESS": {
+              "false_positive_strings": 0,
+              "gold_literals": 274
+            },
+            "IBAN_CODE": {
+              "false_positive_strings": 0,
+              "gold_literals": 95
+            },
+            "PERSON": {
+              "false_positive_strings": 0,
+              "gold_literals": 286
+            },
+            "PHONE_NUMBER": {
+              "false_positive_strings": 0,
+              "gold_literals": 32
+            },
+            "US_SSN": {
+              "false_positive_strings": 0,
+              "gold_literals": 82
+            }
+          },
+          "kind": "cluster",
+          "micro_f1": [
+            0.7598870056497175,
+            0.7694483734087695,
+            0.778017460284461
+          ],
+          "micro_precision": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "micro_recall": [
+            0.6127562642369021,
+            0.6252873563218391,
+            0.6366845966775223
+          ],
+          "n_bootstrap": 10000,
+          "n_units": 797,
+          "per_entity_f1": {
+            "CREDIT_CARD": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "EMAIL_ADDRESS": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "IBAN_CODE": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "PERSON": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "PHONE_NUMBER": [
+              0.7692307692307693,
+              0.8771929824561403,
+              0.9508196721311475
+            ],
+            "US_SSN": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "point": {
+            "micro_f1": 0.7693389592123769,
+            "micro_precision": 1.0,
+            "micro_recall": 0.6251428571428571,
+            "per_entity_f1": {
+              "CREDIT_CARD": 1.0,
+              "EMAIL_ADDRESS": 1.0,
+              "IBAN_CODE": 1.0,
+              "PERSON": 0.0,
+              "PHONE_NUMBER": 0.8771929824561403,
+              "US_SSN": 1.0
+            }
+          },
+          "seed": 42,
+          "unit": "distinct literal value, stratified by entity type"
+        },
+        "point": {
+          "micro_f1": 0.7693,
+          "micro_precision": 1.0,
+          "micro_recall": 0.6251,
+          "per_entity": [
+            {
+              "entity_type": "PERSON",
+              "f1": 0.0,
+              "fn": 321,
+              "fp": 0,
+              "precision": 0.0,
+              "recall": 0.0,
+              "tp": 0
+            },
+            {
+              "entity_type": "US_SSN",
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "tp": 85
+            },
+            {
+              "entity_type": "EMAIL_ADDRESS",
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "tp": 313
+            },
+            {
+              "entity_type": "IBAN_CODE",
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "tp": 96
+            },
+            {
+              "entity_type": "CREDIT_CARD",
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "tp": 28
+            },
+            {
+              "entity_type": "PHONE_NUMBER",
+              "f1": 0.8772,
+              "fn": 7,
+              "fp": 0,
+              "precision": 1.0,
+              "recall": 0.7812,
+              "tp": 25
+            }
+          ],
+          "sample_f1": 0.8089,
+          "sample_fn": 231,
+          "sample_fp": 0,
+          "sample_precision": 1.0,
+          "sample_recall": 0.6792,
+          "sample_tn": 1280,
+          "sample_tp": 489
+        }
+      }
+    },
+    "versions": {
+      "en_core_web_lg": null,
+      "presidio-analyzer": "2.2.362",
+      "presidio-hardened-x402": "0.15.1",
+      "spacy": "3.8.14"
+    }
+  }
+}
