@@ -73,6 +73,11 @@ def pin_key(origin: str, network: str) -> str:
     return f"{_pin_origin(origin)}|{_pin_network(network)}"
 
 
+def legacy_pin_key(origin: str, network: str) -> str:
+    """The pin key before 0.17.0 (raw origin and network strings); read only to migrate."""
+    return f"{origin.rstrip('/')}|{network.strip().lower()}"
+
+
 def _pin_origin(origin: str) -> str:
     parts = url_match_key(origin)
     if parts is None:
@@ -201,11 +206,29 @@ class WalletPinStore:
         previously pinned address (lower-cased). The caller compares; the store
         never overwrites on observe.
         """
+        self._migrate_legacy(origin, network)
         return self._store.observe(pin_key(origin, network), pay_to.lower(), self.ttl)
 
     def pinned(self, origin: str, network: str) -> str | None:
         """The pinned ``pay_to`` for ``(origin, network)``, or ``None``."""
+        self._migrate_legacy(origin, network)
         return self._store.get(pin_key(origin, network))
+
+    def _migrate_legacy(self, origin: str, network: str) -> None:
+        """Carry a pin stored under the pre-0.17.0 key over to the canonical key.
+
+        Without this, upgrading would forget every stored pin, and the first
+        challenge after the upgrade, hostile or not, would become the baseline
+        (trust-on-first-use reopened by a key change). The canonical pin wins if
+        both exist; the legacy entry is left in place for a rollback.
+        """
+        legacy = legacy_pin_key(origin, network)
+        current = pin_key(origin, network)
+        if legacy == current or self._store.get(current) is not None:
+            return
+        old = self._store.get(legacy)
+        if old is not None:
+            self._store.observe(current, old, self.ttl)
 
     def pin(self, origin: str, network: str, pay_to: str) -> None:
         """Explicitly (re)pin — the operator accepting a rotation."""

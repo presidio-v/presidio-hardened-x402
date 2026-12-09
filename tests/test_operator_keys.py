@@ -281,3 +281,13 @@ class TestPinNetworkAlias:
                 assert (await client.get("https://api.foo.com/c")).status_code == 200
             finally:
                 await client.aclose()
+
+
+def test_pin_stored_under_the_pre_017_key_survives_the_upgrade():
+    """A pin written by 0.16 (raw network string) still refuses a rotation."""
+    from presidio_x402.wallet_pin import WalletPinStore, legacy_pin_key
+
+    store = WalletPinStore()
+    store._store.set(legacy_pin_key("https://api.example.com", "base"), "0xaaa", None)
+    assert store.pinned("https://api.example.com", "base") == "0xaaa"
+    assert store.observe("https://api.example.com", "eip155:8453", "0xbbb") == "0xaaa"
