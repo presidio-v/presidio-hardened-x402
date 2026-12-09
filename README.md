@@ -26,15 +26,15 @@
 
 Security middleware for the [x402 payment protocol](https://www.x402.org/).
 
-Intercepts x402 payment requests **before transmission to servers and facilitators** to enforce:
+Intercepts x402 payment requests **before the client signs a payment** to enforce:
 
-- **PII redaction** — Presidio-based detection and redaction of personal data (emails, names, SSNs, credit cards, etc.) from payment metadata fields before they are sent to the payment server or facilitator API
+- **PII screening** — Presidio-based detection of personal data (emails, names, SSNs, credit cards, etc.) in payment metadata: `pii_action="block"` refuses the payment, `"redact"` keeps the values out of the audit log, approval requests and telemetry. Screening does not change what the resource server receives in the request URL, and under x402 v1 it does not change what the facilitator receives; under v2 the way to keep descriptive fields from the facilitator is to omit the optional `resource` echo from the payment payload
 - **Spending policy** — per-agent, per-endpoint, and per-time-window budget limits that block or throttle payments before execution
 - **Replay detection** — HMAC-SHA256 fingerprinting of canonical payment fields to prevent duplicate and replayed payments; case-canonicalised on `pay_to` and `currency` *(v0.4.0)*
 - **Audit logging** — HMAC-chained JSON-L audit trail for every payment attempt (including blocked ones)
 - **Multi-party authorization** — n-of-m approval requirement for high-value payments, via webhook or HMAC-SHA256 cryptographic countersignature modes *(v0.3.0)*
 - **Prometheus metrics** — structured telemetry for every security control activation *(v0.3.0)*
-- **Remote screening** — opt-in `remote_screening=True` mode offloads PII analysis to the hosted [`screen.presidio-group.eu`](https://screen.presidio-group.eu) service via `ScreeningClient`; avoids the in-process spaCy dependency *(v0.4.0)*
+- **Remote screening** *(deprecated: the hosted service is being retired)* — opt-in `remote_screening=True` mode offloads PII analysis to the hosted [`screen.presidio-group.eu`](https://screen.presidio-group.eu) service via `ScreeningClient`; avoids the in-process spaCy dependency *(v0.4.0)*
 - **Per-origin wallet allowlist** — per-origin `pay_to` allowlist blocks payments to attacker-controlled addresses when a DNS-poisoned 402 response substitutes the recipient (chain-06 mitigation) *(v0.4.0)*
 - **Rail-agnostic core + binding layer** — the screening pipeline (`ScreeningPipeline`) is payment-protocol-independent; everything x402-specific lives in `bindings/x402`. Embed on a different rail by implementing `PaymentProtocolBinding` — the security guarantees travel with the core *(v0.5.0)*
 - **OEM embed kit** — [semver/stability guarantees](SEMVER.md), partner-runnable conformance suite (`python -m presidio_x402.conformance`, 7 end-to-end checks, no network), and integration quickstarts for [Coinbase CDP](docs/quickstarts/coinbase-cdp.md), [LangChain](docs/quickstarts/langchain.md), and [CrewAI](docs/quickstarts/crewai.md) *(v0.5.0)*
@@ -105,7 +105,9 @@ async def pay_and_fetch(url: str, signer) -> httpx.Response:
 from presidio_x402 import HardenedX402Client
 
 async def my_signer(details):
-    # Your existing signing logic (eth-account, solders, CDP SDK, etc.)
+    # Your signing logic (eth-account, solders, CDP SDK, etc.). Return a
+    # PaymentResponse whose token is the base64 x402 PaymentPayload for
+    # details.x402_version -- see "x402 protocol support" below.
     ...
 
 client = HardenedX402Client(
@@ -125,12 +127,27 @@ response = await client.get("https://api.example.com/resource")
 
 What happens transparently:
 
-1. Client sends `GET /resource` → server returns `402` with payment details
+1. Client sends `GET /resource` → server returns `402` with a payment offer (x402 v2 `PAYMENT-REQUIRED` header or x402 v1 JSON body)
 2. **PIIFilter** scans resource URL, description, and reason fields; redacts any PII
 3. **PolicyEngine** checks: amount ≤ per-call limit? daily spend within budget? endpoint limit OK?
 4. **ReplayGuard** checks: have we paid this exact request within the TTL window?
 5. **AuditLog** records the attempt (pass or block) as a tamper-evident JSON-L entry
-6. If all checks pass, signer is called → payment header sent → resource returned
+6. If all checks pass, signer is called → payment header sent (`PAYMENT-SIGNATURE` for v2, `X-PAYMENT` for v1) → resource returned
+
+### x402 protocol support
+
+What the client does itself, and what it leaves to your signer:
+
+| | Supported |
+|---|---|
+| Reading the offer | x402 v2 base64 `PaymentRequired` in the `PAYMENT-REQUIRED` header; x402 v1 `PaymentRequired` as the 402 JSON body (`"x402Version": 1`); and, for deployments built on earlier releases, a bare-JSON `X-PAYMENT` *response* header (legacy, not part of any x402 version). Precedence in that order. |
+| Scheme | `exact` only. The first `exact` requirement that parses and can be priced is used. |
+| Amounts | Spec offers carry atomic units (v1 `maxAmountRequired`, v2 `amount`). They are converted to USD only when `asset` is Circle's native USDC on the offer's network (6 decimals; Base, Base Sepolia, Ethereum, Sepolia, Polygon, Avalanche). Any other asset is refused, not guessed. The legacy header keeps its decimal-dollar reading (`"0.01"` is one cent). |
+| PII screening | v1 per-requirement `resource` / `description`, v2 `resource.url` / `resource.description`, plus `extra`. |
+| Building the `PaymentPayload` | **Not done by this library.** Your `payment_signer` returns the header value: the base64 JSON `PaymentPayload`. `PaymentDetails` gives it `x402_version`, `scheme`, `network`, `asset`, `amount_atomic`, `pay_to`, `deadline_seconds` (`maxTimeoutSeconds`) and `extra`. A v2 payload needs `x402Version: 2` and `accepted` set to the requirement being paid; a v1 payload has top-level `scheme` and `network`. |
+| Paid retry | Token in `PAYMENT-SIGNATURE` (v2) or `X-PAYMENT` (v1, legacy). Settlement echo read from `PAYMENT-RESPONSE`, `X-PAYMENT-RESPONSE` or `X-PAYMENT-RECEIPT`. |
+
+This is not a drop-in replacement for the Coinbase x402 SDK client: the SDK's scheme clients build and sign the payload, while here that step is yours. Under `pii_action="redact"` a redacted `extra` echoed in a v2 `accepted` can make the server reject the payment; `"block"` avoids that.
 
 ---
 
@@ -314,7 +331,11 @@ warning when the section is present. Build an `MPAEngine` in code (see
 
 ---
 
-## Remote Screening (v0.4.0)
+## Remote Screening (v0.4.0, deprecated)
+
+> **Deprecated.** The hosted `screen.presidio-group.eu` service is being retired. Remote
+> screening sends the payment metadata to one more party and offers only regex detection,
+> which the library runs locally at no cost; screen in-process instead.
 
 Offload PII analysis to the hosted [`screen.presidio-group.eu`](https://screen.presidio-group.eu)
 service. Useful when you want to keep the agent process small (no in-process spaCy
@@ -625,7 +646,7 @@ All exceptions are importable from `presidio_x402`.
 | Artifact | Location | Description |
 |---|---|---|
 | Synthetic corpus | [`vstantch/x402-pii-corpus`](https://huggingface.co/datasets/vstantch/x402-pii-corpus) on Hugging Face · `corpus/` | 2,000 labelled x402 metadata triples; generator (`generate.py`, `seed=42`) + metadata (`corpus_meta.json`); raw JSONL reproducible from seed |
-| Precision/recall sweep | `experiments/` | 42-configuration grid search (`run_sweep.py`); latency benchmark (`run_latency.py`) |
+| Precision/recall sweep | `experiments/` | 48-configuration grid search (`run_sweep.py`); latency benchmark (`run_latency.py`) |
 | Dune Analytics queries | `dune/` | 6 Trino SQL queries used to characterise the live x402 ecosystem (20 projects, 96 wallets, 11 chains, ≥79M transactions); see `dune/README.md` |
 
 ---
@@ -635,8 +656,8 @@ All exceptions are importable from `presidio_x402`.
 | Version | Milestone |
 |---------|-----------|
 | v0.1.0 | PII redaction + spending policy + replay detection |
-| v0.2.0 | Synthetic corpus + 42-configuration precision/recall sweep, LangChain/CrewAI adapters, compliance report · [arXiv:2604.11430](https://arxiv.org/abs/2604.11430) |
-| v0.2.1 | Live ecosystem characterisation via Dune Analytics (20 projects, 96 wallets, 11 chains, ≥79M transactions); IEEE S&P magazine article submitted; IEEE TIFS paper under review · Corpus: [Hugging Face](https://huggingface.co/datasets/vstantch/x402-pii-corpus), [IEEE DataPort (doi:10.21227/kpsz-nq73)](https://doi.org/10.21227/kpsz-nq73) |
+| v0.2.0 | Synthetic corpus + 48-configuration precision/recall sweep, LangChain/CrewAI adapters, compliance report · [arXiv:2604.11430](https://arxiv.org/abs/2604.11430) |
+| v0.2.1 | Live ecosystem characterisation via Dune Analytics (20 projects, 96 wallets, 11 chains, ≥79M transactions) · Corpus: [Hugging Face](https://huggingface.co/datasets/vstantch/x402-pii-corpus), [IEEE DataPort (doi:10.21227/kpsz-nq73)](https://doi.org/10.21227/kpsz-nq73) |
 | v0.3.0 | **Multi-party authorization** (`mpa.py`: n-of-m, webhook + crypto modes) · **Policy-as-code** JSON Schema (IETF draft candidate) · **Prometheus metrics** exporter · Kubernetes Helm chart + Docker image · SOC2 reference architecture |
 | v0.4.0 | **Screening API launch** — hosted [`screen.presidio-group.eu`](https://screen.presidio-group.eu) free tier (regex mode, 100 req/day) · `ScreeningClient` + `remote_screening=True` mode · per-origin `pay_to` allowlist (chain-06 mitigation) · audit-cycle hardening (F-A/B 2026-05-03, F-C/D/E 2026-05-10, F1/F2/F3 2026-05-17); see [`CHANGELOG.md`](CHANGELOG.md) |
 | v0.5.0 | **OEM embed kit** — rail-agnostic `ScreeningPipeline` core + `bindings/x402` layer (`PaymentProtocolBinding` protocol, hedge against rail fragmentation: ACP/Tempo, AP2) · [SEMVER.md](SEMVER.md) stability guarantees · partner conformance suite (`python -m presidio_x402.conformance`) · CDP/LangChain/CrewAI quickstarts · SBOM in CI · freshness-bound MPA countersignatures (F-8) |
@@ -714,5 +735,5 @@ This repository is on the **open-source baseline** of the PRESIDIO hardened-fami
 The controls measured for it, and any open gaps, are its row in the
 [applicability matrix](https://github.com/presidio-v/presidio-hardened-docs/blob/main/sdlc/applicability.md).
 
-The screening service built from this library (`screen.presidio-group.eu`) runs on the
-**commercial-operated** baseline; its full SDLC document set lives in the internal repository.
+The screening service built from this library (`screen.presidio-group.eu`) is being retired.
+It ran on the commercial-operated SDLC baseline; its document set lives in the internal repository.

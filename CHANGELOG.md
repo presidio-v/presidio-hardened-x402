@@ -46,8 +46,45 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `pii_mode="nlp"`: that code was not redacting those entities; switch to
   `pii_mode="nlp"` or drop the entity.
 
+- **Spec amounts are atomic units and are priced as such.** A v1/v2 offer of `"10000"` is
+  0.01 USDC; it is converted with the asset's 6 decimals before spending policy sees it, so it
+  is not priced as $10,000 (or, the other way, a decimal reading cannot understate a spend).
+  Conversion is exact string arithmetic. An offer whose `asset` is not a known native USDC
+  contract on its network is refused (`X402PaymentError`), not guessed; the first `exact`
+  requirement that parses and prices is used. Spec offers get the same hostile-input handling
+  as the legacy header: 64 KiB caps on the header and the body, strict base64 and UTF-8,
+  `RecursionError` caught, non-object entries skipped, every field type-checked, atomic
+  amounts restricted to 1-78 ASCII digits, v2 `network` restricted to CAIP-2, at most 32
+  `accepts` entries examined, `mimeType` carried only if it fits the `type/subtype` grammar.
+  A present but malformed `PAYMENT-REQUIRED` header fails closed rather than falling through
+  to another channel. The decision-ref `offer_hash` binds the bytes of whichever channel
+  carried the offer.
+
+### Added
+
+- **x402 v1 and v2 payment offers are read where real servers send them.** Before, the client
+  read the offer only from a bare-JSON `X-PAYMENT` *response* header, which no x402 version
+  uses; against reference servers it logged a warning and returned the unpaid 402. The default
+  `X402Binding` now reads, in this order: the x402 v2 base64 `PaymentRequired` in the
+  `PAYMENT-REQUIRED` header, the x402 v1 `PaymentRequired` as the 402 JSON body
+  (`"x402Version": 1`), then the old header (kept as a legacy, non-spec channel). Spec fields
+  are read under their spec names (`maxTimeoutSeconds`, `asset`, v1 `maxAmountRequired` / v2
+  `amount`, v2 `resource.url` / `resource.description`). New:
+  `X402Binding.offer_from_response()`, `X402Binding.token_headers_for()`,
+  `parse_payment_required_v1()`, `parse_payment_required_v2()`, `atomic_to_decimal()`,
+  `X402Offer`, `HEADER_PAYMENT_REQUIRED`, `HEADER_PAYMENT_SIGNATURE`; the gateway uses the two
+  methods when a binding has them and falls back to `payment_offer()` / `token_headers()`.
+- `PaymentDetails` gains `x402_version`, `scheme`, `amount_atomic` and `mime_type` (all
+  defaulted). A signer uses `x402_version` to build the matching `PaymentPayload`; building it
+  remains the signer's job.
+
 ### Changed
 
+- **The paid retry uses the header of the offer's x402 version**: `PAYMENT-SIGNATURE` for v2,
+  `X-PAYMENT` for v1 and the legacy channel. The legacy header keeps its decimal-dollar reading
+  of `maxAmountRequired` and now also accepts `maxTimeoutSeconds` when
+  `requiredDeadlineSeconds` is absent. The warning for a 402 without an offer now reads
+  "carries no payment offer" instead of "missing X-PAYMENT header".
 - **Adapter construction is refused without a bound**: pass `allowed_origins=`, a prebuilt
   `client=`, or a `policy` with `max_per_call_usd` or `daily_limit_usd`. Code that built a tool
   with only a signer raises `ValueError`. `payment_signer` is optional when `client=` is given.

@@ -140,7 +140,7 @@ async def test_402_without_payment_header_warning_omits_request_url(caplog):
 
     assert resp.status_code == 402
     messages = "\n".join(record.getMessage() for record in caplog.records)
-    assert "missing X-PAYMENT header" in messages
+    assert "carries no payment offer" in messages
     assert "alice@example.com" not in messages
     assert "secret-token" not in messages
     assert "https://api.example.com" not in messages
