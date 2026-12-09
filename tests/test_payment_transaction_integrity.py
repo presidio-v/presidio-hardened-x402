@@ -8,7 +8,12 @@
 * 11-29 N4 ``slo-broker-unrecorded-signed-payment-bypasses-slo-caps``.
 * 11-29 N5 ``slo-trigger-no-freshness-replay-ordering``.
 * Claims pass C05 (audited pricing refusals, amount grammar), C10 (MPA skip is not
-  an approval) and C21 (``require_decision_ref``).
+  an approval) and C21 (``require_decision_ref``, record written after signing).
+* Compliance report: signed but unconfirmed spend.
+
+Most tests drive the legacy ``X-PAYMENT`` header; the refund and signer-rollback
+exits are also driven through x402 v1 and v2 offers (fixtures in
+``tests/fixtures/x402_spec/``).
 """
 
 from __future__ import annotations
@@ -28,6 +33,9 @@ from presidio_x402.arch_translucency_adapter import (
     ArchTranslucencyAdapter,
 )
 from presidio_x402.bindings.x402 import (
+    HEADER_PAYMENT,
+    HEADER_PAYMENT_REQUIRED,
+    HEADER_PAYMENT_SIGNATURE,
     atomic_to_decimal,
     parse_402_header,
     parse_payment_required_v1,
@@ -807,3 +815,71 @@ def test_compliance_report_without_signed_events_has_no_unconfirmed_spend() -> N
     )
     report = ComplianceReport.from_events([allowed])
     assert report.unconfirmed_count() == 0 and report.unconfirmed_spend_usd() == 0.0
+
+
+# ---------------------------------------------------------------------------
+# The same exits through x402 v1 (402 JSON body) and v2 (PAYMENT-REQUIRED header)
+# ---------------------------------------------------------------------------
+
+SPEC_URL = "https://api.example.com/v1/weather"  # the fixtures' resource
+
+
+def _spec_server(kind: str):
+    """402 + a v1 body or a v2 header until a payment header arrives, then 200."""
+    v1 = json.loads(V1_BODY)
+    v2_header = (SPEC_FIXTURES / "v2_payment_required_header.txt").read_text().strip()
+    paid: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if HEADER_PAYMENT_SIGNATURE in request.headers or HEADER_PAYMENT in request.headers:
+            paid.append(request)
+            return httpx.Response(200, text="paid")
+        if kind == "v1":
+            return httpx.Response(402, json=v1)
+        return httpx.Response(402, headers={HEADER_PAYMENT_REQUIRED: v2_header}, json={})
+
+    return handler, paid
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["v1", "v2"])
+async def test_spec_offer_replay_rejection_refunds_exactly_once(kind: str) -> None:
+    handler, paid = _spec_server(kind)
+    client = _client(handler, policy={"daily_limit_usd": 1.0})
+    await client.get(SPEC_URL)
+    assert _spent(client) == pytest.approx(0.01)  # 10000 atomic USDC
+    for _ in range(2):  # the fingerprint stays used: the duplicate keeps being refused
+        with pytest.raises(ReplayDetectedError):
+            await client.get(SPEC_URL)
+        assert _spent(client) == pytest.approx(0.01)  # a double refund would give 0
+    assert len(paid) == 1
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["v1", "v2"])
+async def test_spec_offer_signer_failure_rolls_back(kind: str) -> None:
+    handler, paid = _spec_server(kind)
+    fail = True
+
+    async def signer(details: PaymentDetails) -> PaymentResponse:
+        if fail:
+            raise RuntimeError("wallet locked")
+        assert details.x402_version == (1 if kind == "v1" else 2)
+        return await _sign(details)
+
+    audit = _Audit()
+    client = _client(handler, audit, payment_signer=signer, policy={"daily_limit_usd": 1.0})
+    fail = False
+    # Same amount on another URL: a second refund would remove this entry.
+    await client.get(SPEC_URL + "?city=berlin")
+    fail = True
+    with pytest.raises(X402PaymentError, match="signing failed"):
+        await client.get(SPEC_URL)
+    assert _spent(client) == pytest.approx(0.01)
+    assert len(paid) == 1
+    assert audit.types().count("PAYMENT_SIGNED") == 1
+    fail = False  # the fingerprint was released: the same offer can now be paid
+    assert (await client.get(SPEC_URL)).status_code == 200
+    assert _spent(client) == pytest.approx(0.02)
+    await client.aclose()
