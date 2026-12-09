@@ -138,7 +138,11 @@ def test_end_to_end_hmac_roundtrip():
 def test_audit_records_fan_out_through_remote_sink():
     _, events = _window()
     listing, s3 = _ListWriter(), _FakeS3()
-    multi = MultiAuditWriter(listing, S3AuditWriter(bucket="b", client=s3, batch_size=1))
+    # _FakeS3 is not a TLS client; the test-stack opt-out lets it through.
+    sink = S3AuditWriter(
+        bucket="b", client=s3, batch_size=1, allow_insecure_endpoint_for_testing=True
+    )
+    multi = MultiAuditWriter(listing, sink)
     for e in events:
         multi.write(e)
     assert len(listing.events) == len(events)  # local capture

@@ -50,7 +50,9 @@ presidio-hardened-x402 provides the following security controls for x402 payment
 6. **Prometheus metrics** — Structured telemetry for all security control activations,
    enabling real-time alerting on policy violations, PII detections, and replay attempts (v0.3.0+)
 7. **Enterprise audit sinks** — Optional S3, Splunk HEC, and Datadog audit writers
-   with bounded buffers and TLS enforcement (v0.6.0+)
+   with bounded buffers and TLS enforcement (v0.6.0+); from v0.17.0 injected clients
+   must verify TLS too, batches are bounded by bytes, and a record the remote rejects
+   on its own is dropped (size logged, never content) instead of blocking the rest
 8. **Evidence verification** — Signed `evidence-ref@1` emission and trust-store-backed
    verification for compliance-supporting audit windows (v0.6.0+)
 
