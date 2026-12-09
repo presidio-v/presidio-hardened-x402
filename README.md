@@ -277,7 +277,11 @@ mpa = MPAEngine(MPAConfig(
 client = HardenedX402Client(payment_signer=signer, mpa_engine=mpa)
 ```
 
-Approval endpoints receive a POST with payment details and must return `{"approved": true}`.
+Approval endpoints receive a JSON POST with `request_id`, `resource_url`, `pay_to`, `amount`,
+`currency`, `network`, `asset` (token contract) and `amount_usd`. An approval is a JSON object
+whose `approved` member is the JSON boolean `true`: `{"approved": true}`. Every other response is
+a denial, including `"approved": "true"`, `1`, a non-object body or a body that does not parse.
+An optional string `reason` is recorded with the vote.
 For machine-to-machine approvals, use `mode="crypto"` with HMAC-SHA256 countersignatures.
 Each approver produces one with `build_countersignature(secret, details, amount_usd)`,
 which returns `"<unix_ts>:<hmac_hex>"`; a bare hex digest is rejected, as is a
