@@ -85,6 +85,24 @@ still follow the same discipline. From v0.5.0 the documented security
 guarantees can be verified end-to-end in your environment with the partner
 conformance suite: `python -m presidio_x402.conformance` (see SEMVER.md).
 
+## Spending Limits and Allowed Assets
+
+There is **no default spending cap**. `PolicyConfig.max_per_call_usd`, `daily_limit_usd` and
+`per_endpoint` are unset until you set them; an unconfigured `HardenedX402Client` pays any
+offer the other controls admit. Set at least `max_per_call_usd` and `daily_limit_usd` in
+production. The LangChain and CrewAI adapters refuse construction without a bound
+(`allowed_origins=`, a prebuilt `client=`, or a policy with one of those two caps).
+
+Only native USDC is priced. An offer is accepted only when its `asset` is the USDC contract
+of its network (`USDC_CONTRACTS` in `presidio_x402.bindings.x402`: Base, Base Sepolia,
+Ethereum, Sepolia, Polygon, Avalanche); any other asset is refused (`X402PaymentError`),
+never guessed. Spec amounts are atomic units converted with the asset's 6 decimals.
+
+The library does not depend on the x402 SDKs at runtime: `src/` imports none of them, so
+SDK spending-cap fixes released without advisories do not apply to it. The reference Python
+SDK appears only in the `experiments` extra, pinned exactly (`x402==2.30.0`, later than
+the 2026-08-18 releases); a test keeps that pin from moving below them.
+
 ## Threat Model
 
 See `PRESIDIO-REQ.md` for the full threat model and security design rationale, and
