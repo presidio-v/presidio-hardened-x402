@@ -167,14 +167,19 @@ def corpus_checks() -> None:
     two = sum(1 for s in pos if len(s["labels"]) == 2)
     check("S4.3: positives carrying two entities", 155, two, src)
 
-    # 4.3 / H1 -- field distribution
+    # 7.1 corpus check -- field distribution
     fc = collections.Counter(lbl["field"] for lbl in labels)
-    check("H1: resource_url injections", 396, fc["resource_url"], src)
-    check("H1: resource_url share %", 45.3, round(100 * fc["resource_url"] / 875, 1), src)
+    check("S7.1 corpus check: resource_url injections", 396, fc["resource_url"], src)
+    check(
+        "S7.1 corpus check: resource_url share %",
+        45.3,
+        round(100 * fc["resource_url"] / 875, 1),
+        src,
+    )
 
-    # H2 -- EMAIL + PERSON share
-    check("H2: EMAIL+PERSON labels", 634, ent["EMAIL_ADDRESS"] + ent["PERSON"], src)
-    check("H2: EMAIL+PERSON share %", 72.5, round(100 * 634 / 875, 1), src)
+    # 7.1 corpus check -- EMAIL + PERSON share
+    check("S7.1 corpus check: EMAIL+PERSON labels", 634, ent["EMAIL_ADDRESS"] + ent["PERSON"], src)
+    check("S7.1 corpus check: EMAIL+PERSON share %", 72.5, round(100 * 634 / 875, 1), src)
 
     # 6.7 -- the corpus must contain no percent-escapes for the probe argument
     pct = sum(
@@ -238,7 +243,7 @@ def sweep_checks() -> None:
         r = _pick(v3, "nlp", ALL6, ms)
         check(f"S6.5: micro-F1 @ min_score={ms}", f1, round(r["micro_f1"], 3), src)
 
-    # 6.6 / H4
+    # 7.4 / H2
     top = _pick(v3, "nlp", TOP3, 0.5)
     tp_full = sum(d["tp"] for d in full["per_entity"])
     tp_top = sum(d["tp"] for d in top["per_entity"])
@@ -246,7 +251,7 @@ def sweep_checks() -> None:
     check("S6.6: top-3 TP", 586, tp_top, src)
     check("S6.6: top-3 micro-R", 0.670, round(top["micro_recall"], 3), src)
     check("S6.6: top-3 micro-P", 0.965, round(top["micro_precision"], 3), src)
-    check("H4: recall ratio", 0.803, round(top["micro_recall"] / full["micro_recall"], 3), src)
+    check("H2: recall ratio", 0.803, round(top["micro_recall"] / full["micro_recall"], 3), src)
     check("S6.6: TP lost by top-3", 144, tp_full - tp_top, src)
     check("S6.6: US_SSN TP", 85, pe["US_SSN"]["tp"], src)
     check("S6.6: CREDIT_CARD TP", 28, pe["CREDIT_CARD"]["tp"], src)
@@ -405,7 +410,7 @@ def baseline_checks() -> None:
     src = "latency_results_v0151.json"
     lat = {r["mode"]: r for r in _json(RESULTS / src)}
     check("S7.7: NLP p50 (ms)", 3.77, round(lat["nlp"]["p50_ms"], 2), src)
-    check("S7.7 / Table 8 / H5: NLP p99 (ms)", 6.02, round(lat["nlp"]["p99_ms"], 2), src)
+    check("S7.7 / Table 8 / H3: NLP p99 (ms)", 6.02, round(lat["nlp"]["p99_ms"], 2), src)
     check("S7.7 / Table 8: regex p99 (ms)", 0.035, round(lat["regex"]["p99_ms"], 3), src)
     check(
         "S7.7: timed / warm-up calls",
