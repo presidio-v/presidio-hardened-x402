@@ -46,21 +46,45 @@ from __future__ import annotations
 import logging
 import threading
 
+from .bindings.x402 import caip2_for_network
 from .exceptions import ConfigurationError
+from .policy_engine import url_match_key
 from .replay_guard import _NAMESPACE_RE
 
 logger = logging.getLogger("presidio_x402.wallet_pin")
 
 
 def pin_key(origin: str, network: str) -> str:
-    """Canonical pin key: origin as given by ``resource_origin`` + lower-cased network.
+    """Canonical pin key: canonical origin + canonical network.
 
     Keyed on network as well as origin because a resource server can
     legitimately name a different recipient per rail (an EVM address on Base,
     a Solana address on SVM); collapsing those onto one key would report every
     rail switch as a rotation.
+
+    Both halves are canonicalised so an alias cannot open a fresh pin: the
+    network is its CAIP-2 chain id where one is known (``base`` and
+    ``eip155:8453`` are one pin, 2026-11-01 low #4), else the stripped
+    lower-cased string; the origin is reduced like every other control key
+    (``https://API.example.com:443`` and ``https://api.example.com`` are one
+    pin). Without that, a recipient rotation served under the alias is a first
+    observation and passes trust-on-first-use.
     """
-    return f"{origin.rstrip('/')}|{network.strip().lower()}"
+    return f"{_pin_origin(origin)}|{_pin_network(network)}"
+
+
+def _pin_origin(origin: str) -> str:
+    parts = url_match_key(origin)
+    if parts is None:
+        return origin.rstrip("/")
+    return f"{parts[0]}://{parts[1]}"
+
+
+def _pin_network(network: str) -> str:
+    caip2 = caip2_for_network(network)
+    if caip2 is not None:
+        return caip2
+    return network.strip().lower()
 
 
 class _MemoryPinStore:

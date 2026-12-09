@@ -174,6 +174,12 @@ policy = PolicyConfig(
 client = HardenedX402Client(payment_signer=signer, policy=policy)
 ```
 
+`per_endpoint` keys must be full `http://` or `https://` URL prefixes. They are
+canonicalised once (lower-case scheme and host, IDNA host, default port and trailing
+`/` dropped). Since 0.17.0 a key that could never match a request (a bare hostname
+such as `"premium-api.io"`, no host, userinfo, a query or a fragment) raises
+`ValueError` when the policy is loaded; before, such a cap was silently ignored.
+
 ### PII Filter
 
 ```python
@@ -383,12 +389,16 @@ client = HardenedX402Client(
 ```
 
 Payments to a `pay_to` not in the allowlist for the response's origin are blocked
-before signing.
+before signing. Keys must be origins (`https://host[:port]`, no path). They are
+canonicalised the same way as `per_endpoint` keys, and since 0.17.0 a bare hostname,
+userinfo, path, query or fragment raises `ValueError` at construction instead of
+leaving the origin silently unrestricted.
 
 ### Pay-to pinning (trust-on-first-use)
 
 The allowlist only covers origins you enumerate. For everything else, `wallet_pinning`
-records the first `pay_to` observed per (origin, network) and reports every later
+records the first `pay_to` observed per (origin, network), with the network keyed by
+its CAIP-2 id where known (`base` and `eip155:8453` share one pin), and reports every later
 divergence — a compromised server, a DNS/MITM swap that starts after the first paid
 call, or an endpoint that rotates its address per request. Independent measurement of
 the live catalogues (probe402, MCRI #001, 21–31 Aug 2026) found 33 of 6,835 quoted

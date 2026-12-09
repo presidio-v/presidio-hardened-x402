@@ -51,6 +51,7 @@ Usage::
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator, Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
@@ -74,12 +75,12 @@ from .core import (
 )
 from .exceptions import X402PaymentError
 from .pii_filter import _REGEX_ENTITY_NAMES, PIIFilter
-from .policy_engine import PolicyConfig, PolicyEngine
+from .policy_engine import PolicyConfig, PolicyEngine, canonical_origin_key, url_match_key
 from .replay_guard import ReplayGuard
 from .wallet_pin import WalletPinStore
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable
 
     from ._types import (
         AuditWriter,
@@ -114,6 +115,58 @@ _parse_402_header = parse_402_header
 _amount_to_usd = amount_to_usd
 _safe_exc_message = safe_exc_message
 _resource_origin = resource_origin
+
+
+class TrustedWalletAllowlist(Mapping[str, frozenset[str]]):
+    """``trusted_wallets`` with canonical origin keys and a canonicalising lookup.
+
+    Keys are reduced once, at construction, by
+    :func:`~presidio_x402.policy_engine.canonical_origin_key`; a lookup reduces
+    the request origin with the same parser. Without this, a spelling the
+    request side produces differently (explicit ``:443``, upper-case host,
+    userinfo, a bare hostname key) misses the map and the origin is treated as
+    unrestricted, which signs a substituted ``pay_to`` (N2 / C03).
+    """
+
+    def __init__(self, raw: Mapping[str, object]) -> None:
+        if not isinstance(raw, Mapping):
+            raise ValueError("trusted_wallets must be a mapping of origin to wallet addresses")
+        entries: dict[str, frozenset[str]] = {}
+        for index, (key, wallets) in enumerate(raw.items()):
+            where = f"trusted_wallets key #{index}"
+            origin = canonical_origin_key(key, where=where)
+            if origin in entries:
+                raise ValueError(f"{where} duplicates an earlier key after canonicalisation")
+            entries[origin] = _wallet_set(wallets, where)
+        self._entries = entries
+
+    def __getitem__(self, origin: str) -> frozenset[str]:
+        parts = url_match_key(origin)
+        if parts is None:
+            raise KeyError(origin)
+        return self._entries[f"{parts[0]}://{parts[1]}"]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._entries)
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+
+def _wallet_set(wallets: object, where: str) -> frozenset[str]:
+    """Allowlisted addresses, lower-cased; ``ValueError`` for anything but a collection of strings.
+
+    A bare string is refused: iterating it would allowlist its characters.
+    EVM addresses are case-insensitive (EIP-55 checksum casing is optional), so
+    comparing verbatim would reject a valid variant and cause an avoidable
+    payment outage (F-06 local audit, 2026-06-03); ``pay_to`` is lower-cased at
+    comparison time to match.
+    """
+    if isinstance(wallets, (str, bytes)) or not isinstance(wallets, (set, frozenset, list, tuple)):
+        raise ValueError(f"{where}: wallets must be a set, list or tuple of address strings")
+    if not all(isinstance(w, str) and w.strip() for w in wallets):
+        raise ValueError(f"{where}: every wallet must be a non-empty address string")
+    return frozenset(w.strip().lower() for w in wallets)
 
 
 def _decision_ref_collector(sink: list[str]) -> Callable[[Mapping[str, object]], None]:
@@ -195,7 +248,11 @@ class HardenedX402Client:
         willing to pay for resources under that origin. When a 402 response
         names a ``pay_to`` not in the allowlist for its origin, the payment is
         blocked before signing. ``None`` (default) disables the check; an
-        origin absent from the map is unrestricted. Example::
+        origin absent from the map is unrestricted. Keys must be
+        ``http(s)://host[:port]`` origins; they are canonicalised (lower-case
+        scheme and host, IDNA host, default port dropped) and a key with no
+        scheme, no host, userinfo, a path, a query or a fragment raises
+        ``ValueError`` at construction. Example::
 
             trusted_wallets={
                 "https://api.example.com": {"0xAbC...123"},
@@ -318,18 +375,10 @@ class HardenedX402Client:
         self._metrics = metrics_collector
         self._binding = binding or X402Binding()
         self._settlement_writer = settlement_writer
-        # Store allowlisted wallet addresses lower-cased: EVM addresses are
-        # case-insensitive (EIP-55 checksum casing is optional), so comparing
-        # verbatim would reject a valid checksummed/lower-case variant and cause
-        # an avoidable payment outage (F-06 local audit, 2026-06-03). pay_to is
-        # lower-cased at comparison time to match.
-        self._trusted_wallets: dict[str, frozenset[str]] | None = (
-            {
-                origin.rstrip("/"): frozenset(w.lower() for w in wallets)
-                for origin, wallets in trusted_wallets.items()
-            }
-            if trusted_wallets is not None
-            else None
+        # Canonicalised once here; construction fails on a key that could never
+        # match a request instead of keeping it as a dead entry (N2 / C03).
+        self._trusted_wallets: TrustedWalletAllowlist | None = (
+            TrustedWalletAllowlist(trusted_wallets) if trusted_wallets is not None else None
         )
         if wallet_pinning is not None and wallet_pinning not in ("warn", "block"):
             raise ValueError("wallet_pinning must be 'warn', 'block' or None")

@@ -22,9 +22,12 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
+
+import httpx
 
 from .exceptions import PolicyViolationError
 
@@ -57,7 +60,14 @@ class PolicyConfig:
     """Block a payment that would push 24-hour aggregate spend over this value."""
 
     per_endpoint: dict[str, float] = field(default_factory=dict)
-    """Per-endpoint-prefix daily limits: ``{url_prefix: limit_usd}``."""
+    """Per-endpoint-prefix daily limits: ``{url_prefix: limit_usd}``.
+
+    Prefixes must be ``http(s)://host[:port][/path]``. :class:`PolicyEngine`
+    stores them canonicalised (lower-case scheme and host, IDNA host, default
+    port and trailing ``/`` dropped) and raises ``ValueError`` for a prefix
+    with no scheme or host, userinfo, a query or a fragment: such a key could
+    never match a request, so its cap would silently not apply.
+    """
 
     max_quote_increase_ratio: float | None = None
     """Block a quote that exceeds the *reference quote* for the same route by
@@ -99,15 +109,126 @@ def _coerce_config(config: PolicyConfig | dict | None) -> PolicyConfig:
     return config
 
 
-def _validate_config(config: PolicyConfig) -> None:
+def _canonical_config(config: PolicyConfig) -> PolicyConfig:
+    """Validate *config* and return a copy whose ``per_endpoint`` keys are canonical.
+
+    Parse, don't validate: every per-endpoint key is reduced once, here, to the
+    exact form :func:`url_match_key` derives from a request URL. A key that can
+    never equal such a form (bare hostname, no scheme, userinfo, query,
+    fragment) is refused, because the old behaviour was to keep it and silently
+    never apply its cap (N2 / C03).
+    """
     if config.max_per_call_usd is not None:
         _decimal_usd(config.max_per_call_usd, "max_per_call_usd")
     if config.daily_limit_usd is not None:
         _decimal_usd(config.daily_limit_usd, "daily_limit_usd")
-    for prefix, limit in config.per_endpoint.items():
-        _decimal_usd(limit, f"per_endpoint[{prefix!r}]")
     if config.max_quote_increase_ratio is not None:
         _decimal_usd(config.max_quote_increase_ratio, "max_quote_increase_ratio")
+    return replace(config, per_endpoint=canonical_per_endpoint(config.per_endpoint))
+
+
+def canonical_per_endpoint(per_endpoint: object) -> dict[str, float]:
+    """``{url_prefix: limit_usd}`` with every prefix canonical; ``ValueError`` otherwise.
+
+    Two keys that canonicalise to the same prefix are refused rather than
+    merged: picking either cap would silently override the operator's other
+    statement.
+    """
+    if not isinstance(per_endpoint, Mapping):
+        raise ValueError("per_endpoint must be a mapping of URL prefix to USD limit")
+    out: dict[str, float] = {}
+    for index, (key, limit) in enumerate(per_endpoint.items()):
+        where = f"per_endpoint key #{index}"
+        canonical = canonical_endpoint_key(key, where=where)
+        _decimal_usd(limit, f"per_endpoint value for key #{index}")
+        if canonical in out:
+            raise ValueError(f"{where} duplicates an earlier key after canonicalisation")
+        out[canonical] = limit
+    return out
+
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def url_match_key(url: object) -> tuple[str, str, str] | None:
+    """``(scheme, netloc, path)`` of an http(s) URL as every key matcher sees it, or ``None``.
+
+    Scheme and host lower-cased, host IDNA-encoded (``raw_host``), default port
+    dropped, userinfo, query and fragment discarded, trailing ``/`` stripped
+    from the path. Request URLs and operator keys both pass through here, so a
+    spelling difference (``HTTPS://API.Foo.com:443/``) cannot move a request
+    out from under its cap or allowlist. ``None`` for anything that is not an
+    http(s) URL with a host: such a value never matches anything.
+    """
+    if not isinstance(url, str):
+        return None
+    try:
+        parsed = httpx.URL(url)
+    except (httpx.InvalidURL, ValueError):
+        return None
+    if parsed.scheme not in _DEFAULT_PORTS or not parsed.raw_host:
+        return None
+    host = parsed.raw_host.decode("ascii").lower()
+    if ":" in host:
+        host = f"[{host}]"  # IPv6 literal
+    port = parsed.port
+    netloc = host if port in (None, _DEFAULT_PORTS[parsed.scheme]) else f"{host}:{port}"
+    path = parsed.raw_path.split(b"?", 1)[0].decode("ascii").rstrip("/")
+    return parsed.scheme, netloc, path
+
+
+def _key_defect(raw: object, *, allow_path: bool) -> str | None:
+    """Why operator key *raw* can never match a request, or ``None`` if it can.
+
+    Denials only. Messages describe the problem and never echo the key: a key
+    with userinfo or a query string may carry a credential.
+    """
+    if not isinstance(raw, str):
+        return "must be a string URL"
+    if any(c.isspace() or not c.isprintable() for c in raw):
+        return "must not contain whitespace or control characters"
+    if "?" in raw:
+        return "must not carry a query string"
+    if "#" in raw:
+        return "must not carry a fragment"
+    try:
+        parsed = httpx.URL(raw)
+    except (httpx.InvalidURL, ValueError):
+        return "is not a parseable URL"
+    if parsed.scheme not in _DEFAULT_PORTS:
+        return "needs an http:// or https:// scheme (a bare hostname never matches a request)"
+    if not parsed.raw_host:
+        return "has no host"
+    if parsed.userinfo:
+        return "must not carry userinfo (credentials)"
+    if not allow_path and parsed.raw_path not in (b"", b"/"):
+        return "must be an origin (scheme://host[:port]) without a path"
+    return None
+
+
+def canonical_endpoint_key(raw: object, *, where: str = "per_endpoint key") -> str:
+    """Canonical ``scheme://host[:port][/path]`` for a per-endpoint key.
+
+    ``ValueError`` if the key can never match a request URL.
+    """
+    return _canonical_key(raw, where=where, allow_path=True)
+
+
+def canonical_origin_key(raw: object, *, where: str = "trusted_wallets key") -> str:
+    """Canonical ``scheme://host[:port]`` for a per-origin key.
+
+    ``ValueError`` if the key can never match a request origin.
+    """
+    return _canonical_key(raw, where=where, allow_path=False)
+
+
+def _canonical_key(raw: object, *, where: str, allow_path: bool) -> str:
+    defect = _key_defect(raw, allow_path=allow_path)
+    parts = url_match_key(raw) if defect is None else None
+    if parts is None:
+        raise ValueError(f"{where} {defect or 'is not a parseable URL'}")
+    scheme, netloc, path = parts
+    return f"{scheme}://{netloc}{path}"
 
 
 def quote_route(resource_url: str) -> str:
@@ -182,17 +303,20 @@ class _SpendLedger:
 def _endpoint_prefix_matches(prefix: str, url: str) -> bool:
     """True if *url* falls under per-endpoint *prefix* on a host/path boundary.
 
-    Requires an exact (scheme, host[:port]) match and, when the configured
+    Both sides go through :func:`url_match_key`, so they are compared in one
+    canonical form. Requires an exact (scheme, host[:port]) match and, when the
     prefix carries a path, alignment on a ``/`` segment boundary. This prevents
     prefix-confusion bypasses where a sibling host or path merely shares a
-    leading substring with a trusted prefix (F-01, 2026-06-03).
+    leading substring with a trusted prefix (F-01, 2026-06-03). Strict: a side
+    that is not an http(s) URL with a host matches nothing; no scheme is guessed
+    for a bare hostname.
     """
-    p = urlsplit(prefix)
-    u = urlsplit(url)
-    if (p.scheme, p.netloc) != (u.scheme, u.netloc):
+    p = url_match_key(prefix)
+    u = url_match_key(url)
+    if p is None or u is None or p[:2] != u[:2]:
         return False
-    base = p.path.rstrip("/")
-    return base == "" or u.path == base or u.path.startswith(base + "/")
+    base, path = p[2], u[2]
+    return base == "" or path == base or path.startswith(base + "/")
 
 
 class PolicyEngine:
@@ -205,8 +329,7 @@ class PolicyEngine:
     """
 
     def __init__(self, config: PolicyConfig | dict | None = None) -> None:
-        config = _coerce_config(config)
-        _validate_config(config)
+        config = _canonical_config(_coerce_config(config))
         self.config = config
         self._global_ledger = _SpendLedger(config.window_seconds)
         self._endpoint_ledgers: dict[str, _SpendLedger] = {}
@@ -227,8 +350,7 @@ class PolicyEngine:
         updates the active ledgers and evicts entries that are stale under the
         new window.
         """
-        new_config = _coerce_config(config)
-        _validate_config(new_config)
+        new_config = _canonical_config(_coerce_config(config))
         with self._check_lock:
             self.config = new_config
             self._global_ledger.reconfigure_window(new_config.window_seconds)
