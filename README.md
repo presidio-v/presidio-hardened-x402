@@ -460,6 +460,8 @@ from presidio_x402 import (
 )
 
 # arch-translucency's signed degradation feed → verified trigger (fail-closed).
+# Each trigger needs a signed, fresh observed_at (arch-translucency >= 0.27.0);
+# pass require_observed_at=False only for an older producer.
 adapter = ArchTranslucencyAdapter(
     {"presidio-hardened-arch-translucency": {"alg": "ed25519", "public_key": ARCH_PUB}},
     expected_signers=["presidio-hardened-arch-translucency"],

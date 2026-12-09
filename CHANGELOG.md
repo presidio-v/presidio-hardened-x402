@@ -27,13 +27,15 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `X402CapacityProvider` uses it, and `SLOPaymentBroker` charges the SLO ledger, cooldown and
   escalation for an unconfirmed payment (`SLO_PAYMENT_UNCONFIRMED`, decision `"unconfirmed"`),
   also when the purchase is cancelled after signing.
-- **SLO triggers are single-use, and fresh and ordered when timed** (2026-11-29 N5).
-  `ArchTranslucencyAdapter` accepts each verified (signer, content) once within
-  `max_trigger_age_seconds` (default 900). When the signed content carries a timezone-aware
-  `observed_at`, the trigger must also be within that age, at most 60 s in the future, and not
-  older than the last accepted trigger for the same signer and SLO (healthy ones included, so a
-  replay cannot reset escalation). `require_observed_at=True` refuses a trigger without it.
-  `max_trigger_age_seconds=None` turns the checks off. The replay state is per instance.
+- **SLO triggers are single-use, fresh and ordered** (2026-11-29 N5). `ArchTranslucencyAdapter`
+  accepts each verified (signer, content) once within `max_trigger_age_seconds` (default 900),
+  and the signed content's timezone-aware `observed_at` must be within that age, at most 60 s in
+  the future, and not older than the last accepted trigger for the same signer and SLO (healthy
+  ones included, so a replay cannot reset escalation). `max_trigger_age_seconds=None` turns the
+  checks off. The replay state is per instance.
+  **Breaking:** `require_observed_at` defaults to `True`, so a trigger without a signed
+  `observed_at` is refused. arch-translucency signs it from v0.27.0; for an older producer pass
+  `require_observed_at=False`, which accepts such a trigger once per window with a warning.
 - **Legacy `X-PAYMENT` amounts must be plain decimals; pricing refusals are audited** (claims
   pass C05, 2026-11-29). In the legacy, non-spec `X-PAYMENT` header, whose
   `maxAmountRequired` is a decimal dollar amount, the value must match

@@ -1,4 +1,4 @@
-"""Payment transaction integrity (0.16.0, PR 2).
+"""Payment transaction integrity (0.17.0).
 
 * 11-01 #6 / 11-29 ``core.apply.replay-rejection-no-spend-rollback``: refunds after
   every post-commit rejection, without releasing another payment's fingerprint.
@@ -417,17 +417,19 @@ def test_stale_or_future_trigger_is_refused(observed_at) -> None:
 
 
 @pytest.mark.parametrize("observed_at", [None, "2026-01-01T00:00:00", "not a date"])
-def test_unusable_observed_at_is_refused_when_required(observed_at) -> None:
-    adapter = _trigger_adapter(require_observed_at=True)
-    assert adapter.build_triggers(_envelope(observed_at)) == []
-
-
-def test_unsigned_observed_at_is_accepted_once_during_the_grace_period(caplog) -> None:
-    """Review of PR 2: arch-translucency does not sign observed_at yet (0.16.x grace)."""
+def test_unusable_observed_at_is_refused_by_default(observed_at) -> None:
+    """0.17.0: the producer signs observed_at, so a trigger without one fails closed."""
     adapter = _trigger_adapter()
+    assert adapter.build_triggers(_envelope(observed_at)) == []
+    assert adapter.rejected == 1
+
+
+def test_unsigned_observed_at_is_accepted_once_only_on_explicit_opt_out(caplog) -> None:
+    """require_observed_at=False keeps pre-0.27 arch-translucency producers working."""
+    adapter = _trigger_adapter(require_observed_at=False)
     env = _envelope(None)
     assert len(adapter.build_triggers(env)) == 1
-    assert "observed_at" in caplog.text
+    assert "require_observed_at=False" in caplog.text
     assert adapter.build_triggers(env) == []  # the single-use check still applies
 
 

@@ -94,18 +94,18 @@ class ArchTranslucencyAdapter:
         Override attested-content field names if arch-translucency labels them
         differently from the defaults (``slo``/``value``/``threshold``/``window``).
     max_trigger_age_seconds:
-        Replay window. Each verified (signer, content) is accepted once within it.
-        When the signed content carries an ISO-8601 ``observed_at`` with a
-        timezone, the trigger must also be no older than this, at most 60 s in the
-        future, and not older than the last accepted trigger for the same signer
-        and SLO (healthy or degraded), so a replayed envelope cannot buy capacity
-        again or reset the escalation counter. ``None`` turns all checks off (the
-        pre-0.16 behaviour).
+        Replay window. Each verified (signer, content) is accepted once within it,
+        and the signed content's ISO-8601 ``observed_at`` (timezone required) must
+        be no older than this, at most 60 s in the future, and not older than the
+        last accepted trigger for the same signer and SLO (healthy or degraded), so
+        a replayed envelope cannot buy capacity again or reset the escalation
+        counter. ``None`` turns all checks off, ``require_observed_at`` included.
     require_observed_at:
-        Refuse triggers whose signed content has no usable ``observed_at``.
-        ``False`` in 0.16.x because the arch-translucency producer does not sign
-        that field yet: such triggers get only the single-use check and a warning.
-        The default becomes ``True`` in 0.17.0.
+        ``True`` (default): a trigger whose signed content has no usable
+        ``observed_at`` is refused. arch-translucency signs that field from
+        v0.27.0. ``False`` is an explicit opt-out for older producers: such
+        triggers get only the single-use check and a warning, so a captured
+        envelope can be replayed once the window has passed.
     clock:
         Wall clock in seconds since the epoch (injectable for tests).
 
@@ -120,7 +120,7 @@ class ArchTranslucencyAdapter:
         expected_signers: Iterable[str] | None = None,
         field_map: Mapping[str, str] | None = None,
         max_trigger_age_seconds: float | None = DEFAULT_MAX_TRIGGER_AGE_SECONDS,
-        require_observed_at: bool = False,
+        require_observed_at: bool = True,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._trust = load_trust_store(trust)
@@ -196,8 +196,8 @@ class ArchTranslucencyAdapter:
                 logger.warning("trigger without a signed, timezone-aware observed_at; rejecting")
                 return False
             logger.warning(
-                "trigger without a signed observed_at: only the single-use check applies "
-                "(upgrade the arch-translucency producer; required from x402 0.17.0)"
+                "trigger without a signed observed_at accepted under require_observed_at=False: "
+                "only the single-use check applies (arch-translucency >= 0.27.0 signs it)"
             )
         elif now - observed > self._max_age or observed - now > _FUTURE_SKEW_SECONDS:
             logger.warning("trigger observed_at outside the accepted window; rejecting")
