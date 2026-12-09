@@ -75,5 +75,8 @@ experiments/results/*
 !experiments/results/transmission_results_*.json
 !experiments/results/transmission_summary_*.md
 !experiments/results/live_demo_v0151.json
+!experiments/results/latency_results_v0151.json
+!experiments/results/baseline_latency_v0151.json
+!experiments/results/person_forms_large_pool.json
 !experiments/results/sweep_results_v0151.jsonl
 !experiments/results/fig_minscore_sweep.pdf

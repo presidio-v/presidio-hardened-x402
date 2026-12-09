@@ -402,10 +402,25 @@ def baseline_checks() -> None:
         check(f"Table 8: Piiranha {e} F1", f1, round(ppe[e]["f1"], 3), src)
     check("S6.9: EMAIL+IBAN share of labels %", 46.7, round(100 * (313 + 96) / 875, 1), src)
 
-    lat = _json(RESULTS / "baseline_latency.json")[0]
-    check("Table 8: Piiranha p99 (ms)", 160.45, lat["p99_ms"], "baseline_latency.json")
-    check("S6.9: Piiranha p50 (ms)", 100.7, round(lat["p50_ms"], 1), "baseline_latency.json")
-    check("S6.9: Piiranha timed iterations", 1000, lat["n_timed"], "baseline_latency.json")
+    src = "latency_results_v0151.json"
+    lat = {r["mode"]: r for r in _json(RESULTS / src)}
+    check("S7.7: NLP p50 (ms)", 3.77, round(lat["nlp"]["p50_ms"], 2), src)
+    check("S7.7 / Table 8 / H5: NLP p99 (ms)", 6.02, round(lat["nlp"]["p99_ms"], 2), src)
+    check("S7.7 / Table 8: regex p99 (ms)", 0.035, round(lat["regex"]["p99_ms"], 3), src)
+    check(
+        "S7.7: timed / warm-up calls",
+        (1000, 200),
+        (lat["nlp"]["n_timed"], lat["nlp"]["n_warmup"]),
+        src,
+    )
+    src = "baseline_latency_v0151.json"
+    pl = _json(RESULTS / src)
+    pl = pl[0] if isinstance(pl, list) else pl
+    check("Table 11: Piiranha p99 (ms)", 145.35, round(pl["p99_ms"], 2), src)
+    check("S7.8: Piiranha / NLP p99 ratio", 24, round(pl["p99_ms"] / lat["nlp"]["p99_ms"]), src)
+    check(
+        "S7.8: Piiranha timed / warm-up calls", (1000, 200), (pl["n_timed"], pl["n_warmup"]), src
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -523,6 +538,83 @@ def _tx_cell(rows, scenario, version, arm):
 
 
 def r2_checks() -> None:
+    # Facilitator registry (Table 2: wallets and projects per chain).
+    src = "query0_facilitator_list.tsv"
+    with (DATA / src).open(encoding="utf-8") as fh:
+        reg = list(csv.DictReader(fh, delimiter="\t"))
+    wallets: collections.Counter = collections.Counter()
+    projects: dict[str, set] = collections.defaultdict(set)
+    for r in reg:
+        wallets[r["blockchain"]] += int(r["wallet_count"])
+        projects[r["blockchain"]].add(r["project"])
+    other = [c for c in wallets if c not in ("base", "polygon")]
+    check("S4.2: registry wallets", 96, sum(wallets.values()), src)
+    check("S4.2: registry projects", 20, len({r["project"] for r in reg}), src)
+    check("S4.2: registry chains", 11, len(wallets), src)
+    check("Table 2: Base wallets", 52, wallets["base"], src)
+    check("Table 2: Base projects", 16, len(projects["base"]), src)
+    check("Table 2: Polygon wallets", 30, wallets["polygon"], src)
+    check("Table 2: Polygon projects", 7, len(projects["polygon"]), src)
+    check(
+        "S4.2: Polygon Labs wallets",
+        24,
+        sum(
+            int(r["wallet_count"])
+            for r in reg
+            if r["blockchain"] == "polygon" and r["project"] == "Polygon"
+        ),
+        src,
+    )
+    check("Table 2: other-chain wallets", 14, sum(wallets[c] for c in other), src)
+    check("Table 2: other-chain projects", 7, len(set().union(*(projects[c] for c in other))), src)
+
+    # P1 echo evidence: the recorded resource length equals the request URL length
+    # minus one (http for https), so it includes the query string.
+    src = "scan_results.jsonl"
+    scans = _jsonl(DATA / src)
+    res_len = {r["url"]: r["field_length"] for r in scans if r.get("field") == "resource_url"}
+    p1 = [u for u in res_len if "?" in u]
+    check("S4.4: P1 endpoints", 11, len(p1), src)
+    check(
+        "S4.4: P1 resource length = URL length - 1",
+        11,
+        sum(res_len[u] == len(u) - 1 for u in p1),
+        src,
+    )
+    check(
+        "S4.4: P1 with ip/password parameter",
+        2,
+        sum(("?ip=" in u) or ("?password=" in u) for u in p1),
+        src,
+    )
+
+    # PERSON by surface form on the enlarged pool (Table 9).
+    src = "person_forms_large_pool.json"
+    pf = _json(RESULTS / src)
+    lg = pf["large"]["by_form"]
+    for form, want in (
+        ("underscore", 0.0),
+        ("abbreviated", 0.0),
+        ("first_only", 0.4),
+        ("slug", 0.338),
+    ):
+        check(f"Table 9: enlarged-pool {form} recall", want, lg[form]["recall"], src)
+    check(
+        "Table 9: enlarged-pool distinct name strings",
+        286,
+        sum(v["distinct_literals"] for v in lg.values()),
+        src,
+    )
+    check(
+        "Table 9: default pool reproduces full-name 125/146",
+        (125, 146),
+        (pf["default"]["by_form"]["full_name"]["tp"], pf["default"]["by_form"]["full_name"]["n"]),
+        src,
+    )
+    _r2_rest()
+
+
+def _r2_rest() -> None:
     # Detector sweep reproduces at release 0.15.1.
     src = "sweep_results_v3.jsonl vs sweep_results_v0151.jsonl"
     key = lambda r: (r["mode"], tuple(sorted(r["entities"])), r["min_score"])  # noqa: E731
