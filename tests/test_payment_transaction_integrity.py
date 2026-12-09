@@ -628,3 +628,128 @@ async def test_require_decision_ref_refuses_and_refunds() -> None:
 def test_require_decision_ref_needs_an_emitter() -> None:
     with pytest.raises(ValueError, match="decision_ref_emitter"):
         HardenedX402Client(payment_signer=_sign, require_decision_ref=True)
+
+
+@pytest.mark.asyncio
+async def test_decision_record_is_written_after_signing_and_before_the_paid_retry() -> None:
+    """C21: a record must not exist for a payment the signer never produced."""
+    priv, _pub = _keypair()
+    order: list[str] = []
+
+    class _OrderedRecords(_Records):
+        def write(self, envelope) -> None:
+            order.append("record")
+            super().write(envelope)
+
+    async def signer(details: PaymentDetails) -> PaymentResponse:
+        order.append("sign")
+        return await _sign(details)
+
+    def server(request: httpx.Request) -> httpx.Response:
+        if "X-PAYMENT" not in request.headers:
+            return httpx.Response(402, headers={"X-PAYMENT": _offer()})
+        order.append("paid")
+        return httpx.Response(200)
+
+    client = _client(
+        server,
+        payment_signer=signer,
+        decision_ref_emitter=DecisionRefEmitter(signing_key=priv, writer=_OrderedRecords()),
+    )
+    await client.get(URL)
+    assert order == ["sign", "record", "paid"]
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_signer_failure_leaves_no_decision_record() -> None:
+    priv, _pub = _keypair()
+    records = _Records()
+
+    async def failing(details: PaymentDetails) -> PaymentResponse:
+        raise RuntimeError("hsm offline")
+
+    client = _client(
+        _Server(),
+        payment_signer=failing,
+        decision_ref_emitter=DecisionRefEmitter(signing_key=priv, writer=records),
+        require_decision_ref=True,
+    )
+    with pytest.raises(X402PaymentError, match="signing failed"):
+        await client.get(URL)
+    assert records.records == []
+    assert _spent(client) == 0.0
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_required_record_failure_after_signing_rolls_back_and_sends_nothing() -> None:
+    priv, _pub = _keypair()
+    audit = _Audit()
+    server = _Server()
+    records = _Records(fail=True)
+    signed: list[PaymentDetails] = []
+
+    async def signer(details: PaymentDetails) -> PaymentResponse:
+        signed.append(details)
+        return await _sign(details)
+
+    client = _client(
+        server,
+        audit,
+        payment_signer=signer,
+        decision_ref_emitter=DecisionRefEmitter(signing_key=priv, writer=records),
+        require_decision_ref=True,
+    )
+    with pytest.raises(X402PaymentError, match="decision record"):
+        await client.get(URL)
+    assert len(signed) == 1 and server.paid_requests == 0
+    assert "PAYMENT_SIGNED" not in audit.types()
+    assert audit.types()[-1] == "DECISION_REF_FAILED"
+    assert _spent(client) == 0.0
+    # The fingerprint was released: the same offer can be paid once the sink is back.
+    records.fail = False
+    assert (await client.get(URL)).status_code == 200
+    assert len(records.records) == 1
+    await client.aclose()
+
+
+def _direct_pipeline(records: _Records, **kw):
+    from presidio_x402.audit_log import AuditLog
+    from presidio_x402.core import ScreeningPipeline
+    from presidio_x402.pii_filter import PIIFilter
+    from presidio_x402.policy_engine import PolicyEngine
+    from presidio_x402.replay_guard import ReplayGuard
+
+    priv, _pub = _keypair()
+    return ScreeningPipeline(
+        pii_filter=PIIFilter(),
+        policy=PolicyEngine({"daily_limit_usd": 0.01}),
+        replay=ReplayGuard(ttl=300),
+        audit=AuditLog(_Audit()),
+        decision_ref_emitter=DecisionRefEmitter(signing_key=priv, writer=records),
+        **kw,
+    )
+
+
+@pytest.mark.asyncio
+async def test_screen_defers_the_record_until_emit_decision() -> None:
+    records = _Records()
+    pipeline = _direct_pipeline(records)
+    _details, _fp, pending = await pipeline.screen(parse_402_header(_offer()))
+    assert records.records == [] and pending is not None
+    pipeline.emit_decision(pending)
+    assert len(records.records) == 1
+
+
+@pytest.mark.asyncio
+async def test_direct_apply_with_a_required_record_failure_rolls_back() -> None:
+    records = _Records(fail=True)
+    pipeline = _direct_pipeline(records, require_decision_ref=True)
+    details = parse_402_header(_offer())
+    with pytest.raises(X402PaymentError, match="decision record"):
+        await pipeline.apply(details)
+    # Budget (0.01 daily) and fingerprint are both free again.
+    records.fail = False
+    await pipeline.apply(details)
+    assert len(records.records) == 1

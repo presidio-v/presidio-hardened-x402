@@ -65,6 +65,7 @@ from .bindings.x402 import (
 )
 from .core import (
     SAFE_EXC_MESSAGE_MAX,
+    PendingDecision,
     ScreeningPipeline,
     amount_to_usd,
     canonical_request_url,
@@ -229,11 +230,16 @@ class HardenedX402Client:
     decision_ref_emitter:
         Optional :class:`~presidio_x402.decision_ref.DecisionRefEmitter`. When
         set, one signed ``presidio-hardened-x402/payment-decision@1`` record is
-        emitted per payment (immediately before signing), binding the per-control
-        gate verdicts, hashed inputs, and the effective policy hash into a
-        portable, offline-verifiable proof (Pillar II). ``None`` (default)
-        disables emission entirely — behaviour is byte-identical to prior
-        releases. No network I/O is performed on the emit path.
+        emitted per payment (after the signer succeeded, before the paid retry
+        is sent), binding the per-control gate verdicts, hashed inputs, and the
+        effective policy hash into a portable, offline-verifiable proof
+        (Pillar II). ``None`` (default) disables emission entirely. No network
+        I/O is performed on the emit path.
+    require_decision_ref:
+        When ``True`` (requires ``decision_ref_emitter``), a payment whose
+        record cannot be written is refused: the commit is rolled back and the
+        signed token is not sent. ``False`` (default) writes
+        ``DECISION_REF_FAILED`` and pays.
     capability_chain:
         Optional verified :class:`~presidio_x402.capability.VerifiedGrantChain`.
         When the spending policy was projected from a capability chain, pass it so
@@ -450,7 +456,7 @@ class HardenedX402Client:
         # closure (never onto self) so concurrent requests through one client
         # cannot correlate a settlement receipt with each other's decision.
         decision_refs: list[str] = []
-        secure_details, fingerprint = await self._pipeline.apply(
+        secure_details, fingerprint, pending = await self._pipeline.screen(
             details,
             mpa_signatures=mpa_signatures,
             raw_offer_hash=raw_offer_hash,
@@ -466,6 +472,7 @@ class HardenedX402Client:
         paid_usd = amount_to_usd(secure_details.amount, secure_details.currency)
         rollback_key = canonical_request_url(requested_url)
         payment_response = await self._sign(secure_details, paid_usd, rollback_key, fingerprint)
+        self._record_decision(pending, paid_usd, rollback_key, fingerprint)
         self._record_signed(secure_details, paid_usd, rollback_key, fingerprint)
         if on_payment_signed is not None:
             # Tell the caller what was signed before the paid retry can fail, so
@@ -571,6 +578,30 @@ class HardenedX402Client:
                 self._pipeline.rollback(
                     resource_url=rollback_key, amount_usd=paid_usd, fingerprint=fingerprint
                 )
+
+    def _record_decision(
+        self,
+        pending: PendingDecision | None,
+        paid_usd: float,
+        rollback_key: str,
+        fingerprint: str,
+    ) -> None:
+        """Write the payment-decision@1 record once the signer succeeded (C21).
+
+        Written after signing so a record never vouches for a payment the signer
+        refused, and before the token leaves so the settlement receipt can be
+        correlated with it. Under ``require_decision_ref=True`` a failed write
+        refuses the payment: the commit is rolled back and the token not sent.
+        """
+        if pending is None:
+            return
+        try:
+            self._pipeline.emit_decision(pending)
+        except BaseException:
+            self._pipeline.rollback(
+                resource_url=rollback_key, amount_usd=paid_usd, fingerprint=fingerprint
+            )
+            raise
 
     def _record_signed(
         self, details: PaymentDetails, paid_usd: float, rollback_key: str, fingerprint: str

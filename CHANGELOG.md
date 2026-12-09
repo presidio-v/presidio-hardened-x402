@@ -52,9 +52,15 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   C10): no `approved` metric, and the payment-decision record keeps `mpa` at `NOT_REQUIRED`.
   `MPAEngine.request_approval` now returns `"skipped"` or `"approved"`. SLO broker blocks are
   metered when the new `metrics_collector=` is set.
-- **Decision-record failures are visible** (claims pass C21): a failed payment-decision@1
-  emission writes `DECISION_REF_FAILED`; with the new `require_decision_ref=True` the payment
-  is refused and refunded instead of signed without a record.
+- **The decision record follows the signature, and its failures are visible** (claims pass
+  C21). `HardenedX402Client` writes the payment-decision@1 record after the signer succeeded
+  and before the paid retry is sent, so no record vouches for a payment that was never signed;
+  the settlement receipt is still correlated with it. A failed emission writes
+  `DECISION_REF_FAILED`; with the new `require_decision_ref=True` the payment is refused, the
+  commit rolled back and the signed token not sent. New `ScreeningPipeline.screen()` returns
+  the deferred record (`PendingDecision`) and `emit_decision()` writes it;
+  `ScreeningPipeline.apply()` still writes it before returning, for callers that sign on their
+  own.
 
 ## [0.16.0] — 2026-12-09
 

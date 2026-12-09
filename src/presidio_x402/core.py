@@ -21,7 +21,7 @@ import logging
 import math
 import threading
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Literal
@@ -134,6 +134,20 @@ def amount_to_usd(amount: str, currency: str) -> float:
         # Decimal("1e400") is finite, its float is not.
         raise X402PaymentError("Invalid payment amount: out of range")
     return usd
+
+
+@dataclass(frozen=True)
+class PendingDecision:
+    """A payment-decision@1 record that :meth:`ScreeningPipeline.screen` deferred
+    until the payment is signed; write it with :meth:`ScreeningPipeline.emit_decision`."""
+
+    details: PaymentDetails
+    controls: object
+    raw_offer_hash: str | None
+    on_decision_ref: Callable[[Mapping[str, object]], None] | None
+    clean_url: str
+    amount_usd: float
+    policy_url: str
 
 
 class _NullDecisionRecorder:
@@ -545,13 +559,82 @@ class ScreeningPipeline:
         requested_url: str | None = None,
         max_amount_usd: float | None = None,
     ) -> tuple[PaymentDetails, str]:
+        """Run every control, then write the payment-decision@1 record at once.
+
+        :meth:`screen` followed by :meth:`emit_decision`, for callers that sign
+        on their own. The record is written before the caller signs; a caller
+        that can sign first should use :meth:`screen` and call
+        :meth:`emit_decision` after its signer succeeded, as
+        :class:`~presidio_x402.gateway.HardenedX402Client` does, so no record
+        exists for a payment that was never signed. Arguments, return value and
+        exceptions as for :meth:`screen`; a failing emission under
+        ``require_decision_ref=True`` also rolls the commit back.
+        """
+        details, fingerprint, pending = await self.screen(
+            details,
+            mpa_signatures=mpa_signatures,
+            raw_offer_hash=raw_offer_hash,
+            on_decision_ref=on_decision_ref,
+            presented_chain=presented_chain,
+            requested_url=requested_url,
+            max_amount_usd=max_amount_usd,
+            stage_timings=stage_timings,
+        )
+        if pending is not None:
+            try:
+                self.emit_decision(pending, stage_timings=stage_timings)
+            except BaseException:
+                self.rollback(
+                    resource_url=pending.policy_url,
+                    amount_usd=pending.amount_usd,
+                    fingerprint=fingerprint,
+                )
+                raise
+        return details, fingerprint
+
+    def emit_decision(
+        self, pending: PendingDecision, *, stage_timings: StageTiming | None = None
+    ) -> None:
+        """Write the payment-decision@1 record that :meth:`screen` deferred.
+
+        Call it after the signer succeeded and before the signed payment is
+        sent. Best-effort by default; with ``require_decision_ref=True`` a failed
+        emission raises :class:`X402PaymentError` and the caller must roll the
+        commit back with :meth:`rollback` and not send the payment.
+        """
+        ev_t0 = time.perf_counter_ns() if stage_timings is not None else 0
+        self._emit_decision_ref(
+            pending.details,
+            pending.controls,
+            raw_offer_hash=pending.raw_offer_hash,
+            on_decision_ref=pending.on_decision_ref,
+            clean_url=pending.clean_url,
+            amount_usd=pending.amount_usd,
+        )
+        if stage_timings is not None:
+            stage_timings.evidence_write_ns = time.perf_counter_ns() - ev_t0
+
+    async def screen(
+        self,
+        details: PaymentDetails,
+        *,
+        mpa_signatures: dict[str, str] | None = None,
+        raw_offer_hash: str | None = None,
+        on_decision_ref: Callable[[Mapping[str, object]], None] | None = None,
+        stage_timings: StageTiming | None = None,
+        presented_chain: list[dict[str, object]] | None = None,
+        requested_url: str | None = None,
+        max_amount_usd: float | None = None,
+    ) -> tuple[PaymentDetails, str, PendingDecision | None]:
         """Apply PIIFilter → PolicyEngine → ReplayGuard → MPAEngine → AuditLog.
 
-        Returns a ``(details, fingerprint)`` tuple: the (possibly modified)
-        :class:`~presidio_x402._types.PaymentDetails` with PII redacted from
-        metadata fields if ``pii_action="redact"``, plus the replay fingerprint
+        Returns a ``(details, fingerprint, pending)`` tuple: the (possibly
+        modified) :class:`~presidio_x402._types.PaymentDetails` with PII redacted
+        from metadata fields if ``pii_action="redact"``, the replay fingerprint
         recorded for this payment so the caller can roll it back if signing
-        fails.
+        fails, and the deferred payment-decision@1 record (``None`` when no
+        ``decision_ref_emitter`` is configured). Nothing is written for it yet:
+        pass it to :meth:`emit_decision` once the payment is signed.
 
         ``on_decision_ref``, when given, is called once with the emitted
         decision-ref envelope (nothing is called if emission is disabled or
@@ -656,27 +739,26 @@ class ScreeningPipeline:
             # 5. Multi-Party Authorization (if configured)
             await self._authorize_mpa(details, amount_usd, mpa_signatures, clean_url, recorder)
             recorder.record_trusted_wallet()
-            # Emit the signed payment-decision@1 record immediately before returning
-            # to the caller, which signs next. No network I/O on this path.
-            if self._decision_emitter is not None:
-                ev_t0 = time.perf_counter_ns() if stage_timings is not None else 0
-                self._emit_decision_ref(
-                    details,
-                    recorder.controls,
-                    raw_offer_hash=raw_offer_hash,
-                    on_decision_ref=on_decision_ref,
-                    clean_url=clean_url,
-                    amount_usd=amount_usd,
-                )
-                if stage_timings is not None:
-                    stage_timings.evidence_write_ns = time.perf_counter_ns() - ev_t0
         except BaseException:
             self._policy.refund(resource_url=policy_url, amount_usd=amount_usd)
             if recorded:
                 self._release_fingerprint(fingerprint)
             raise
 
-        return details, fingerprint
+        # The record is not written here: a record that says ALLOW for a payment
+        # whose signer then failed would be evidence of a payment never made (C21).
+        pending = None
+        if self._decision_emitter is not None:
+            pending = PendingDecision(
+                details=details,
+                controls=recorder.controls,
+                raw_offer_hash=raw_offer_hash,
+                on_decision_ref=on_decision_ref,
+                clean_url=clean_url,
+                amount_usd=amount_usd,
+                policy_url=policy_url,
+            )
+        return details, fingerprint, pending
 
     def _price(self, details: PaymentDetails, requested_url: str | None) -> float:
         """USD value of the offer, or an audited refusal (C05: no silent block).
@@ -1041,7 +1123,7 @@ class ScreeningPipeline:
         Best-effort by default: an emitter/signing failure is logged and written
         as a ``DECISION_REF_FAILED`` audit event, and the payment goes ahead. With
         ``require_decision_ref=True`` the failure raises :class:`X402PaymentError`
-        instead, and :meth:`apply` refunds the spend (2026-11-29 claims pass, C21).
+        instead, and the caller refunds the spend (2026-11-29 claims pass, C21).
         """
         from .decision_ref import capability_parents, details_hash
 
