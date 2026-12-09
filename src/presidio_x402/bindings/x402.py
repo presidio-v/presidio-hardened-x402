@@ -264,7 +264,7 @@ def parse_402_header(header_value: str) -> PaymentDetails:
     return PaymentDetails(
         resource_url=_required_str(chosen, "resource"),
         pay_to=_required_str(chosen, "payTo"),
-        amount=_amount(chosen),
+        amount=_legacy_amount(chosen),
         currency=_resolve_currency(_optional_str(chosen, "currency").strip(), asset, network),
         network=network,
         deadline_seconds=_deadline_seconds(chosen),
@@ -580,29 +580,33 @@ def _optional_str(entry: dict, name: str, where: str = _LEGACY_LABEL) -> str:
     return value
 
 
-# An amount is plain ASCII decimal: up to 30 integer and 18 fractional digits, no
-# sign, exponent, whitespace, underscore or non-ASCII digit. Decimal() accepts all
-# of those and would price "1e400" as infinity or hand "1_0" to the signer
-# verbatim (2026-11-29 claims pass, C05).
-_AMOUNT_RE = re.compile(r"[0-9]{1,30}(?:\.[0-9]{1,18})?")
-_MAX_INT_DIGITS = 30
+# Legacy X-PAYMENT header only: its maxAmountRequired is a decimal dollar amount
+# (x402 v1/v2 amounts are atomic units, checked by _atomic_amount). Plain ASCII
+# decimal, up to 30 integer and 18 fractional digits, no sign, exponent,
+# whitespace, underscore or non-ASCII digit: Decimal() accepts all of those and
+# would price "1e400" as infinity or hand "1_0" to the signer verbatim
+# (2026-11-29 claims pass, C05).
+_LEGACY_AMOUNT_RE = re.compile(r"[0-9]{1,30}(?:\.[0-9]{1,18})?")
+_LEGACY_MAX_INT_DIGITS = 30
 
 
-def _amount(entry: dict) -> str:
-    """``maxAmountRequired`` as a plain decimal string.
+def _legacy_amount(entry: dict) -> str:
+    """The legacy header's ``maxAmountRequired`` as a plain decimal-dollar string.
 
-    The spec sends a string, which must match ``_AMOUNT_RE``. A JSON number is
-    still accepted, as before: an int within 30 digits, or a finite float in its
-    shortest decimal form without exponent (``0.1`` stays ``"0.1"``, ``1e-05``
-    becomes ``"0.00001"``). Booleans and non-finite numbers are refused; the
-    error never echoes the value.
+    Applies to the non-spec ``X-PAYMENT`` header only; spec offers carry atomic
+    units and go through :func:`_atomic_amount` and :func:`atomic_to_decimal`. A
+    string must match ``_LEGACY_AMOUNT_RE``. A JSON number is still accepted, as
+    before: an int within 30 digits, or a finite float in its shortest decimal
+    form without exponent (``0.1`` stays ``"0.1"``, ``1e-05`` becomes
+    ``"0.00001"``). Booleans and non-finite numbers are refused; the error never
+    echoes the value.
     """
     raw = entry.get("maxAmountRequired")
     if isinstance(raw, bool):
         raise X402PaymentError("Invalid 'maxAmountRequired' in X-PAYMENT entry: not a number")
     if isinstance(raw, int):
         # No math.isfinite on ints: it raises OverflowError above ~1e308.
-        if raw < 0 or len(str(raw)) > _MAX_INT_DIGITS:
+        if raw < 0 or len(str(raw)) > _LEGACY_MAX_INT_DIGITS:
             raise X402PaymentError("Invalid 'maxAmountRequired' in X-PAYMENT entry: out of range")
         return str(raw)
     if isinstance(raw, float):
@@ -611,7 +615,7 @@ def _amount(entry: dict) -> str:
         text = format(Decimal(repr(raw)), "f")
     else:
         text = _required_str(entry, "maxAmountRequired")
-    if not _AMOUNT_RE.fullmatch(text):
+    if not _LEGACY_AMOUNT_RE.fullmatch(text):
         raise X402PaymentError(
             "Invalid 'maxAmountRequired' in X-PAYMENT entry: not a plain decimal amount"
         )

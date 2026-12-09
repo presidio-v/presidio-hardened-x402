@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
@@ -26,7 +27,12 @@ from presidio_x402.arch_translucency_adapter import (
     DEFAULT_ARCH_SIGNER,
     ArchTranslucencyAdapter,
 )
-from presidio_x402.bindings.x402 import parse_402_header
+from presidio_x402.bindings.x402 import (
+    atomic_to_decimal,
+    parse_402_header,
+    parse_payment_required_v1,
+)
+from presidio_x402.core import amount_to_usd
 from presidio_x402.decision_ref import DecisionRefEmitter
 from presidio_x402.exceptions import MPADeniedError, ReplayDetectedError, X402PaymentError
 from presidio_x402.mica import sha256_hex, sign_evidence
@@ -38,6 +44,8 @@ from .test_arch_translucency_adapter import ARCH_PRIV, _ed25519_pub
 from .test_gateway_decision_ref import _keypair
 
 URL = "https://api.example.com/v1/data"
+SPEC_FIXTURES = Path(__file__).parent / "fixtures" / "x402_spec"
+V1_BODY = (SPEC_FIXTURES / "v1_payment_required_body.json").read_text().strip()
 PAY_TO = "0x1111111111111111111111111111111111111111"
 
 
@@ -486,6 +494,23 @@ def test_huge_int_amount_is_refused_without_overflow() -> None:
     entry["accepts"][0]["maxAmountRequired"] = 10**400
     with pytest.raises(X402PaymentError, match="out of range"):
         parse_402_header(json.dumps(entry))
+
+
+def test_amount_whose_float_is_infinite_is_refused() -> None:
+    """Decimal("1e400") is finite; its float is inf and would pass every '<' limit."""
+    with pytest.raises(X402PaymentError, match="out of range") as exc_info:
+        amount_to_usd("1e400", "USDC")
+    assert "1e400" not in str(exc_info.value)
+
+
+def test_legacy_amount_grammar_does_not_apply_to_spec_atomic_amounts() -> None:
+    """A 40-digit atomic v1 amount is valid x402; the decimal-dollar rule is legacy only."""
+    atomic = "1" * 40
+    body = json.loads(V1_BODY)
+    body["accepts"][0]["maxAmountRequired"] = atomic
+    details = parse_payment_required_v1(json.dumps(body))
+    assert details.amount_atomic == atomic
+    assert details.amount == atomic_to_decimal(atomic, 6)
 
 
 @pytest.mark.asyncio
