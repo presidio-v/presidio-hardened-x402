@@ -545,7 +545,9 @@ class HardenedX402Client:
         # Observational only, strictly after the paid response: capture the
         # settlement echo and correlate it with this payment's decision-ref.
         if self._settlement_writer is not None:
-            self._record_settlement(resp.headers, decision_refs[0] if decision_refs else None)
+            self._record_settlement(
+                resp, decision_refs[0] if decision_refs else None, secure_details
+            )
 
         # Expose the amount actually signed, so a caller that authorised a spend
         # can record what was paid rather than what it allowed.
@@ -753,28 +755,51 @@ class HardenedX402Client:
     async def aclose(self) -> None:
         await self._httpx.aclose()
 
-    def _record_settlement(self, headers: httpx.Headers, decision_ref: str | None) -> None:
+    def _record_settlement(
+        self, resp: httpx.Response, decision_ref: str | None, signed: PaymentDetails
+    ) -> None:
         """Parse the settlement echo and hand it to the configured writer.
 
         Best-effort by contract, exactly like decision-ref emission: the payment
         has already completed, so a malformed receipt, an exotic binding, or a
         writer that raises must never turn a successful payment into an
         exception. The failure is logged and the response is returned unchanged.
+
+        Threat (2026-11-29 audit N3): the echo is the payee's assertion, and a
+        record is the input to a signed decision-to-transaction join. An echo on
+        a non-2xx paid response, without ``success`` true, or naming another
+        chain than the signed offer's network is refused: not written, and
+        recorded as a ``SETTLEMENT_REFUSED`` audit event instead.
         """
         try:
             capture = getattr(self._binding, "settlement_receipt", None)
             if capture is None:
                 return
-            receipt = capture(headers)
+            receipt = capture(resp.headers)
             if receipt is None:
                 return
-            from .treasury_binding import settlement_facts_record
+            from .treasury_binding import settlement_echo_refusal, settlement_facts_record
 
+            refusal = settlement_echo_refusal(resp.status_code, receipt, signed.network)
+            if refusal is not None:
+                self._refuse_settlement(signed, refusal)
+                return
             self._settlement_writer.write(  # type: ignore[union-attr]
                 settlement_facts_record(receipt, decision_ref=decision_ref)
             )
         except Exception:
             logger.exception("settlement receipt capture failed (payment outcome unaffected)")
+
+    def _refuse_settlement(self, signed: PaymentDetails, refusal: str) -> None:
+        """Audit a settlement echo that was not recorded (the payment stands)."""
+        logger.warning("settlement echo refused, not recorded: %s", refusal)
+        self._audit.emit(
+            "SETTLEMENT_REFUSED",
+            resource_url=signed.resource_url,
+            network=signed.network,
+            outcome="refused",
+            error_message=refusal,
+        )
 
     async def _invoke_signer(self, details: PaymentDetails) -> PaymentResponse:
         """Call the signer, supporting both callables and objects with a ``sign`` method."""
