@@ -8,6 +8,8 @@
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/presidio-v/presidio-hardened-x402/badge)](https://securityscorecards.dev/viewer/?uri=github.com/presidio-v/presidio-hardened-x402)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/13675/badge)](https://www.bestpractices.dev/projects/13675)
 
+> v0.16.0 — x402 v1 and v2 payment offers are read where the specification puts them (the v2 `PAYMENT-REQUIRED` header, the v1 JSON body) and paid under the matching header; spec amounts are atomic units and unknown assets are refused. The LangChain and CrewAI adapters bind model requests to approved destinations. **Breaking:** an adapter needs a bound (`allowed_origins=`, `client=` or a spending limit), and a client that screens locally in regex mode refuses entities regex cannot detect (`PERSON`, `LOCATION`, ...). See CHANGELOG.
+>
 > v0.15.1 — security patch: payment offers are bound to the requested URL, SLO caps bind the signed amount (`max_amount_usd=`), malformed offer fields fail closed, and the offer's token contract (`asset`) is checked before an offer is priced as USDC and is part of the replay fingerprint. See CHANGELOG.
 >
 > v0.14.2 — security patch: an email address that directly follows another through a local-part character (`a@b.cc+victim@example.com`) passed `PIIFilter` unredacted in 0.14.1 (GHSA-9pcv-26m2-4ch8, medium). An explicit scanner now returns exactly the original pattern's matches in linear time. **Upgrade from 0.14.1.**
@@ -433,7 +435,7 @@ and set the image explicitly (the chart refuses to render without `image.tag`):
 ```bash
 helm install x402 ./helm \
   --set image.repository=registry.example.com/presidio-hardened-x402 \
-  --set image.tag=0.15.1 \
+  --set image.tag=0.16.0 \
   --set x402.agentId=my-agent \
   --set serviceMonitor.enabled=true
 ```
@@ -664,6 +666,7 @@ All exceptions are importable from `presidio_x402`.
 | v0.6.0 | **Production hardening + evidence substrate** — multi-tenant replay namespaces · enterprise audit sinks (S3 / Splunk / Datadog) · signed `evidence-ref@1` verification · SLSA/OIDC release provenance · digest-pinned Docker base + hash-pinned spaCy model · latency SLO and all-matrix coverage CI gates · OTel spans · policy hot-reload · startup key gates · human-pentest retest closure |
 | v0.7.0 | **SLO payment broker (library)** — x402 micropayments as runtime infrastructure bids: `SLOPaymentBroker` + `SLOPaymentPolicy` + evidence-anchored `ArchTranslucencyAdapter` + provisioning PII entities; cross-repo validated against `presidio-hardened-arch-translucency`. cs.DC preprint + empirical eval tracked separately |
 | v0.8.0 | PII completeness + supply-chain hardening (library) — `nlp` mode is now a structural superset of `regex` (no structured-identifier misses) · composed-envelope `screen_ref` leg · `action_ref` byte-determinism (NFC + non-empty entity sets) · URL-redacted log hygiene · OpenSSF Scorecard workflow/badge + SLSA Build L3 provenance · independent multi-round security audit cleared |
+| v0.16.0 | **x402 v1/v2 offer parsing** — offers read from the v2 `PAYMENT-REQUIRED` header and the v1 JSON body, paid retry under `PAYMENT-SIGNATURE` (v2) or `X-PAYMENT` (v1), atomic amounts, unknown assets refused (#181); adapters bound to approved destinations (#173); regex mode fails closed on undetectable entities (#175); **breaking** for unbound adapters and regex-mode NER entities |
 | v0.15.1 | **Security patch** — offers bound to the requested URL; SLO caps bind the signed amount (`max_amount_usd=`); malformed offer fields fail closed; `asset` checked against known USDC contracts and fingerprinted (#166, #171) |
 | v0.15.0 | **Gate-certificate parents** — `presidio_x402.gate` (`[gate]` extra) verifies ikigov-assess `gate-certificate@1` files; `HardenedX402Client` / `ScreeningPipeline` take `gate_parents` and list the gate in every `payment-decision@1` record's `parents`; expired gates drop out, records keep flowing (#160); opentelemetry 1.45.2 (GHSA-mf5v-w3w3-f6cg) |
 | v0.14.2 | **Security patch** — email addresses found by an explicit linear scanner with exactly the original pattern's matches; closes the adjacent-address redaction bypass of 0.14.1 (GHSA-9pcv-26m2-4ch8, CWE-185) |
