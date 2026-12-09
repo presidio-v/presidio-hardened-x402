@@ -345,7 +345,7 @@ def large_pool() -> dict[str, dict[str, tuple[str, ...]]]:
     Classes with a smaller value space (``first_only`` has one value per given name)
     stop when generation stops producing new values.
     """
-    rng = random.Random(POOL_SEED)  # noqa: S311 - deterministic synthetic data
+    rng = random.Random(POOL_SEED)  # noqa: S311  # nosec B311 - deterministic synthetic data
     pool: dict[str, dict[str, tuple[str, ...]]] = {}
     for etype, forms in GENERATORS.items():
         pool[etype] = {}

@@ -850,7 +850,7 @@ async def _run_presidio_gateway(arm, app, log, pii_mode, entities, request_url, 
 
         async def signer(details):  # never sends a real token
             calls.append({"resource_url": details.resource_url})
-            return PaymentResponse(token="unused", details=details)  # noqa: S106
+            return PaymentResponse(token="unused", details=details)  # noqa: S106  # nosec B106 - placeholder
 
     else:
         signer = make_gateway_signer(arm.removeprefix("gateway_"), log, calls)
@@ -1019,9 +1019,21 @@ _RAW_VOLATILE = [
 ]
 
 
+_META_ENVIRONMENT = (
+    "presidio_x402_source",
+    "presidio_x402_src_dirname",
+    "spacy_model_en_core_web_lg_installed",
+)
+
+
 def normalise_results(results: dict[str, Any]) -> dict[str, Any]:
     """Results with run-to-run volatile content masked (for the reproducibility test)."""
     out = json.loads(json.dumps(results))
+    # Provenance of the machine, not of the result: where presidio_x402 was loaded from,
+    # the checkout's folder name, and whether the spaCy model is installed (regex arms
+    # never load it).
+    for key in _META_ENVIRONMENT:
+        out.get("meta", {}).pop(key, None)
     for run in out["runs"]:
         for m in run["messages"]:
             for pat, rep in _RAW_VOLATILE:

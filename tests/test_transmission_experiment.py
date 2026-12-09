@@ -19,18 +19,34 @@ from pathlib import Path
 
 import pytest
 
+# The reference SDK imports py_ecc, which raises the interpreter recursion limit to
+# 100000 for the whole process. With that limit, the deep-JSON tests elsewhere in the
+# suite overflow the C stack (segfault) instead of raising RecursionError, so the
+# limit is put back once this module has imported what it needs.
+_RECURSION_LIMIT = sys.getrecursionlimit()
 pytest.importorskip("x402")
 pytest.importorskip("fastapi")
 
 from experiments.transmission.run_transmission import (  # noqa: E402
     PII,
     RESULTS_DIR,
+    _gateway_has_offer_parsing,
     find_pii,
     normalise_results,
     output_names,
     render_summary,
     run_experiment,
 )
+
+sys.setrecursionlimit(_RECURSION_LIMIT)
+
+
+@pytest.fixture(autouse=True)
+def _restore_recursion_limit():
+    """The SDK's EVM modules also load lazily during a run; undo their limit each time."""
+    yield
+    sys.setrecursionlimit(_RECURSION_LIMIT)
+
 
 FAC = "resource_server->facilitator"
 C2RS = "client->resource_server"
@@ -129,12 +145,17 @@ def test_block_sends_one_request_and_nothing_to_facilitator(results):
         assert not any(m["label"].startswith("POST") for m in run["messages"])
 
 
-def test_presidio_gateway_cannot_parse_real_offers(results):
+def test_presidio_gateway_reads_real_offers_only_with_offer_parsing(results):
+    """0.15.1 (f6ed019) never found a spec offer, so it never signed and stayed at 402.
+    With offer parsing the signer is reached once; this arm's placeholder token cannot
+    settle, so the payment still does not complete."""
+    parses = _gateway_has_offer_parsing()
     for version in (1, 2):
         run = _run(results, "p1_url", version, "presidio_gateway")
         assert not run["payment_completed"]
-        assert run["final_status"] == 402
-        assert run["notes"]["gateway"]["signer_invocations"] == 0
+        assert run["notes"]["gateway"]["signer_invocations"] == (1 if parses else 0)
+        if not parses:
+            assert run["final_status"] == 402
 
 
 def test_bazaar_extension_channel(results):
@@ -190,6 +211,10 @@ def _committed(pii_mode: str, gateway: bool) -> dict:
 
 @pytest.mark.parametrize("pii_mode", ["regex", "nlp"])
 def test_committed_results_match_fresh_run(pii_mode, results):
+    # These files record the gateway before offer parsing (f6ed019, release 0.15.1); a
+    # library that parses offers cannot reproduce them. Run at that commit to check them.
+    if _gateway_has_offer_parsing():
+        pytest.skip("pre-offer-parsing results: reproduce at f6ed019 (release 0.15.1)")
     if pii_mode == "nlp" and importlib.util.find_spec("en_core_web_lg") is None:
         pytest.skip("en_core_web_lg not installed")
     fresh = results if pii_mode == "regex" else asyncio.run(run_experiment("nlp"))
@@ -198,12 +223,17 @@ def test_committed_results_match_fresh_run(pii_mode, results):
 
 @pytest.mark.parametrize("pii_mode", ["regex", "nlp"])
 def test_committed_gateway_offer_parsing_results_match_fresh_run(pii_mode, tmp_path):
-    if not PARSING_SRC.is_dir():
-        pytest.skip("offer-parsing checkout not present")
+    # The offer-parsing gateway: a sibling checkout of that branch if present (how the
+    # committed results were produced), else this repository once it carries the change.
+    if PARSING_SRC.is_dir():
+        env = {**os.environ, "PYTHONPATH": str(PARSING_SRC)}
+    elif _gateway_has_offer_parsing():
+        env = dict(os.environ)
+    else:
+        pytest.skip("presidio_x402 without offer parsing and no offer-parsing checkout")
     if pii_mode == "nlp" and importlib.util.find_spec("en_core_web_lg") is None:
         pytest.skip("en_core_web_lg not installed")
     committed = _committed(pii_mode, True)
-    env = {**os.environ, "PYTHONPATH": str(PARSING_SRC)}
     subprocess.run(
         [
             sys.executable,
