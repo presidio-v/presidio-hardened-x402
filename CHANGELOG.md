@@ -106,6 +106,15 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `allowed_signers` on main, that it matches the package version, and that its commit is on
   main. Build tooling is installed pinned by hash.
 
+- **Settlements are recorded only for a paid, successful payment on the signed chain**
+  (2026-11-29 N3). The client records a settlement echo only on a 2xx paid response whose
+  echo says `success: true` on the signed offer's CAIP-2 chain; anything else is not written
+  and emits `SETTLEMENT_REFUSED` (the payment stands). `export_bundle` refuses settlement
+  facts that are not successful or name another chain than the decision's `actor.network`,
+  and `verify_bundle` adds a `network` layer (`network_mismatch`). **Breaking:** treasury
+  export requires `"success": true` in the settlement facts and a decision network with a
+  CAIP-2 mapping. Honest bundles exported before still verify.
+
 ### Fixed
 
 - `python -m presidio_x402.decision_ref` exits 2 with a one-line error on empty,
