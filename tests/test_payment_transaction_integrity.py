@@ -753,3 +753,57 @@ async def test_direct_apply_with_a_required_record_failure_rolls_back() -> None:
     records.fail = False
     await pipeline.apply(details)
     assert len(records.records) == 1
+
+
+# ---------------------------------------------------------------------------
+# Compliance report: signed but unconfirmed spend
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_compliance_report_counts_unconfirmed_signed_spend_once() -> None:
+    from presidio_x402.compliance_report import ComplianceReport
+
+    audit = _Audit()
+    # Confirmed: PAYMENT_SIGNED + PAYMENT_ALLOWED.
+    client = _client(_Server(offer=_offer("0.02")), audit, policy={"daily_limit_usd": 5.0})
+    await client.get(URL)
+    # Unconfirmed: PAYMENT_SIGNED + PAYMENT_ERROR(unconfirmed), no PAYMENT_ALLOWED.
+    client._httpx = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            _Server(paid=httpx.ReadTimeout("slow"), offer=_offer("0.03"))
+        )
+    )
+    with pytest.raises(httpx.ReadTimeout):
+        await client.get(URL)
+    await client.aclose()
+    assert audit.types().count("PAYMENT_SIGNED") == 2
+
+    report = ComplianceReport.from_events(audit.events)
+    assert report.total_spend_usd() == pytest.approx(0.02)
+    assert report.unconfirmed_count() == 1
+    assert report.unconfirmed_spend_usd() == pytest.approx(0.03)
+    (agent,) = report.agent_summaries().values()
+    assert agent.total_payments == 1 and agent.unconfirmed_payments == 1
+    assert agent.unconfirmed_usd == pytest.approx(0.03)
+    as_dict = report.to_dict()
+    assert as_dict["unconfirmed"] == 1
+    assert as_dict["unconfirmed_spend_usd"] == pytest.approx(0.03)
+    assert "unconfirmed: 1" in report.summary()
+
+
+def test_compliance_report_without_signed_events_has_no_unconfirmed_spend() -> None:
+    """Logs written before 0.17.0 carry only PAYMENT_ALLOWED."""
+    from presidio_x402.compliance_report import ComplianceReport
+
+    allowed = AuditEvent(
+        timestamp=datetime.now(UTC),
+        event_type="PAYMENT_ALLOWED",
+        resource_url=URL,
+        amount_usd=0.01,
+        network="base-sepolia",
+        agent_id=None,
+        outcome="allowed",
+    )
+    report = ComplianceReport.from_events([allowed])
+    assert report.unconfirmed_count() == 0 and report.unconfirmed_spend_usd() == 0.0

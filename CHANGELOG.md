@@ -21,7 +21,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (2026-11-01 #5). If the audit writer fails, the token is not sent and the commit is rolled
   back. A paid retry that fails or is cancelled is recorded as `PAYMENT_ERROR` with outcome
   `unconfirmed` (spend stays charged: the payment may have settled), and a failing
-  `PAYMENT_ALLOWED` write no longer loses the paid response.
+  `PAYMENT_ALLOWED` write no longer loses the paid response. `ComplianceReport` reports that
+  spend separately: `unconfirmed_count()` and `unconfirmed_spend_usd()` (and `unconfirmed`,
+  `unconfirmed_spend_usd`, per-agent `unconfirmed_payments` / `unconfirmed_usd` in
+  `to_dict()`) cover each `PAYMENT_SIGNED` that no `PAYMENT_ALLOWED` confirms, counted once;
+  `total_spend_usd()` stays confirmed spend only.
 - **Signed-but-failed capacity payments count toward the SLO caps** (2026-11-29 N4). The new
   per-request `on_payment_signed=` callback reports the signed amount before the paid retry;
   `X402CapacityProvider` uses it, and `SLOPaymentBroker` charges the SLO ledger, cooldown and
