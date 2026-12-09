@@ -544,6 +544,10 @@ A minimal offline CLI is provided:
 python -m presidio_x402.decision_ref envelope.jsonl trust-store.json
 ```
 
+Exit 0 only if at least one envelope was read and every one verifies; 1 if any
+fails verification; 2 on an input error (unreadable file, unparseable JSON or
+JSON-L line, or no envelopes at all). An empty log is never reported as verified.
+
 **Honest bound.** A decision-ref proves what the library concluded under a *declared*
 predicate, tamper-evidently and recomputably. It does **not** prove the process was
 uncompromised or that the declared controls are the real controls (no TEE claim). Wire

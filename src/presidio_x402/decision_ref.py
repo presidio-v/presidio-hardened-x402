@@ -1091,6 +1091,46 @@ class DecisionRefEmitter:
 # ---------------------------------------------------------------------------
 
 
+class _EnvelopeInputError(ValueError):
+    """The envelope file is not one object, an array, or JSON-L of objects."""
+
+
+def _parse_envelope_input(raw: str) -> list[object]:
+    """Parse the CLI's envelope file into a non-empty list (fail closed).
+
+    Threat: a verifier that reports success on an empty or truncated file lets a
+    pipeline that lost its decision log pass the audit step. Zero envelopes is an
+    input error, never "all verified"; every parse failure is a one-line error,
+    never a traceback that a wrapper might misread.
+    """
+    import json
+
+    stripped = raw.strip()
+    if not stripped:
+        raise _EnvelopeInputError("no envelopes in input")
+    try:
+        first = json.loads(stripped)
+    except json.JSONDecodeError:
+        first = None  # not a single JSON document; try JSON-L below
+    else:
+        if isinstance(first, dict):
+            return [first]
+        if not isinstance(first, list):
+            raise _EnvelopeInputError("input must be an envelope object, an array, or JSON-L")
+        if not first:
+            raise _EnvelopeInputError("no envelopes in input")
+        return first
+    envelopes: list[object] = []
+    for lineno, line in enumerate(stripped.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            envelopes.append(json.loads(line))
+        except json.JSONDecodeError as exc:
+            raise _EnvelopeInputError(f"line {lineno}: invalid JSON ({exc.msg})") from exc
+    return envelopes
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Verify a decision-ref envelope (or a JSON-L set) against a trust store.
 
@@ -1101,10 +1141,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     ENVELOPE.json is either one envelope object or a JSON-L file of envelopes (one
     per line, as :class:`FileDecisionRefWriter` writes). Prints one line per
     record with its ``decision_ref``, verdict, and pass/fail reason. Exit 0 iff
-    **every** record verifies; 1 if any fails; 2 on a usage error. No network I/O.
+    **every** record verifies and there is at least one; 1 if any fails; 2 on a
+    usage or input error (unreadable file, unparseable JSON, no envelopes). No
+    network I/O.
     """
     import argparse
-    import json
     import sys
 
     parser = argparse.ArgumentParser(prog="presidio_x402.decision_ref")
@@ -1125,16 +1166,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         raw = Path(args.envelope).read_text(encoding="utf-8")
         trust_text = Path(args.trust_store).read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-
-    stripped = raw.strip()
     try:
-        first = json.loads(stripped)
-        envelopes = [first] if isinstance(first, dict) else list(first)
-    except json.JSONDecodeError:
-        envelopes = [json.loads(line) for line in stripped.splitlines() if line.strip()]
+        envelopes = _parse_envelope_input(raw)
+    except _EnvelopeInputError as exc:
+        print(f"error: {args.envelope}: {exc}", file=sys.stderr)
+        return 2
 
     require_parents = args.parent or None
     all_ok = True
