@@ -21,6 +21,7 @@ import logging
 import math
 import threading
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -276,7 +277,7 @@ class ScreeningPipeline:
         pii_entities: list[str] | None = None,
         mpa_engine: MPAEngine | None = None,
         metrics_collector: MetricsCollector | None = None,
-        trusted_wallets: dict[str, frozenset[str]] | None = None,
+        trusted_wallets: Mapping[str, frozenset[str]] | None = None,
         screening_client: ScreeningClient | None = None,
         remote_screening: bool = False,
         decision_ref_emitter: DecisionRefEmitter | None = None,
