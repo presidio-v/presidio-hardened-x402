@@ -576,10 +576,10 @@ def generate_corpus(
     """
     if pool not in POOLS:
         raise ValueError(f"pool must be one of {POOLS}, got {pool!r}")
-    rng = random.Random(seed)  # noqa: S311 - deterministic synthetic corpus generation
+    rng = random.Random(seed)  # noqa: S311  # nosec B311 - deterministic synthetic corpus
     # Separate stream for literal values so the structural stream above is unchanged.
     value_rng = (
-        random.Random(seed + 1_000_003)  # noqa: S311 - deterministic synthetic corpus
+        random.Random(seed + 1_000_003)  # noqa: S311  # nosec B311 - deterministic synthetic corpus
         if pool == "large"
         else None
     )

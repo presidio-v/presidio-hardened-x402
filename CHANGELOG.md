@@ -114,6 +114,19 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `trusted_wallets` is set: the adapter does not forward that option. Both adapter quickstarts
   now state what the tools do not restrict (model-chosen URL and method, the payee controls) and
   how to run them until the 0.16.0 fix, and pin the current `>=0.15,<0.16` line.
+### Research artefacts
+
+These change nothing under `src/` and are not part of the installed package.
+
+- New `experiments` extra (`x402[evm,httpx]==2.30.0`, `fastapi`, `starlette`, `matplotlib`)
+  for the end-to-end transmission experiment in `experiments/transmission/`, which runs the
+  reference SDK's client, middleware and facilitator in-process.
+- `corpus/generate.py --pool large` draws literal values from enlarged pools
+  (`corpus/pools.py`); the default pool and the archived corpus are byte-identical to before.
+- `experiments/bootstrap_ci.py` gains `--cluster` (cluster bootstrap by template) and its
+  `--min-score` default moves from 0.4 to 0.5, the recommended threshold.
+- `verify_claims.py` recomputes the quantitative claims of the ARRAY revision from tracked
+  files; `data/` holds the endpoint-probe records and Dune extracts it reads.
 
 ## [0.15.1] — 2026-11-29
 
