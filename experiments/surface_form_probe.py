@@ -16,6 +16,7 @@ Usage::
 
     python -m experiments.surface_form_probe
     python -m experiments.surface_form_probe --min-score 0.5
+    python -m experiments.surface_form_probe --mode regex   # no spaCy model needed
 """
 
 from __future__ import annotations
@@ -89,10 +90,13 @@ SWEPT_SIX = [
 ]
 
 
-def _scan(entities, min_score: float) -> list[dict]:
+def _scan(entities, min_score: float, mode: str = "nlp") -> list[dict]:
     from presidio_x402.pii_filter import PIIFilter
 
-    pii_filter = PIIFilter(mode="nlp", entities=entities, min_score=min_score)
+    if mode == "nlp":
+        pii_filter = PIIFilter(mode="nlp", entities=entities, min_score=min_score)
+    else:
+        pii_filter = PIIFilter(mode="regex", entities=entities)
     out = []
     for variant, in_corpus, text in CASES:
         redacted, ents = pii_filter.scan_and_redact(text)
@@ -120,11 +124,11 @@ def _scan(entities, min_score: float) -> list[dict]:
     return out
 
 
-def run(min_score: float) -> dict:
+def run(min_score: float, mode: str = "nlp") -> dict:
     """Scan every probe case under both the swept and the default entity sets."""
     blocks = {}
     for key, entities in (("recommended_six", SWEPT_SIX), ("library_default", None)):
-        cases = _scan(entities, min_score)
+        cases = _scan(entities, min_score, mode)
         encoded = [c for c in cases if not c["in_corpus"]]
         blocks[key] = {
             "entities": SWEPT_SIX if entities else "library default (adds URL, IP_ADDRESS, ...)",
@@ -138,7 +142,7 @@ def run(min_score: float) -> dict:
 
     six = blocks["recommended_six"]
     return {
-        "config": {"mode": "nlp", "min_score": min_score},
+        "config": {"mode": mode, "min_score": min_score if mode == "nlp" else None},
         # Top-level keys describe the paper's recommended configuration.
         "n_cases": six["n_cases"],
         "n_encoded_cases": six["n_encoded_cases"],
@@ -153,16 +157,17 @@ def run(min_score: float) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Email surface-form robustness probe")
     parser.add_argument("--min-score", type=float, default=0.5)
+    parser.add_argument("--mode", choices=["nlp", "regex"], default="nlp")
     parser.add_argument("--out", type=Path, default=RESULTS_DIR / "surface_form_probe.json")
     args = parser.parse_args()
 
-    result = run(args.min_score)
+    result = run(args.min_score, args.mode)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", encoding="utf-8") as fh:
         json.dump(result, fh, indent=2)
 
-    print(f"=== Email surface-form probe (nlp, min_score={args.min_score}) ===")
+    print(f"=== Email surface-form probe ({args.mode}, min_score={args.min_score}) ===")
     for key, blk in result["by_configuration"].items():
         print(f"\n-- {key} --")
         for c in blk["cases"]:
