@@ -82,7 +82,9 @@ active unless you enable them.
 Header/secret redaction at the logging sink ships in v0.5.0 (family audit rec
 R2): `install_log_redaction()` runs at package import and scrubs API keys,
 bearer tokens, and 32-byte hex key/signature material from every
-`presidio_x402` log record. Integrator code outside this logger namespace must
+`presidio_x402` log record. From v0.17.0 it also scrubs email addresses and
+exception tracebacks, and covers child loggers created after import through a
+handler on the `presidio_x402` logger. Integrator code outside this logger namespace must
 still follow the same discipline. From v0.5.0 the documented security
 guarantees can be verified end-to-end in your environment with the partner
 conformance suite: `python -m presidio_x402.conformance` (see SEMVER.md).
