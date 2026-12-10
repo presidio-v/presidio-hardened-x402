@@ -1,0 +1,20 @@
+{
+  "keys": [
+    {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "kid": "presidio-screen-2026-06-ed25519",
+      "use": "sig",
+      "alg": "EdDSA",
+      "x": "HH5oRopKQKQJbVpA6R-cpJ6Hpam-8cILWLT6DDxVWMM"
+    },
+    {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "x": "boLj_m4-R5U-WVP0gt15mqhtQJXeGuGMYt5x_pSNpjE",
+      "alg": "EdDSA",
+      "use": "sig",
+      "kid": "presidio-x402-audit-2026-06-ed25519"
+    }
+  ]
+}

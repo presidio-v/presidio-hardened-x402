@@ -6,6 +6,13 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Retired signing keys of the hosted screening service** in `keys/`. The JWKS that
+  `screen.presidio-group.eu` served, byte for byte, with a README naming what each key signed.
+  The service is being retired, so the keys move to the repository, and Zenodo archives them
+  with the next release.
+
 ## [0.16.0] — 2026-12-09
 
 ### Security
