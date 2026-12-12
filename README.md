@@ -337,7 +337,8 @@ warning when the section is present. Build an `MPAEngine` in code (see
 
 > **Deprecated.** The hosted `screen.presidio-group.eu` service is being retired. Remote
 > screening sends the payment metadata to one more party and offers only regex detection,
-> which the library runs locally at no cost; screen in-process instead.
+> which the library runs locally at no cost; screen in-process instead. The service's public
+> signing keys stay available in [`keys/`](keys/) so that what they signed can still be verified.
 
 Offload PII analysis to the hosted [`screen.presidio-group.eu`](https://screen.presidio-group.eu)
 service. Useful when you want to keep the agent process small (no in-process spaCy
