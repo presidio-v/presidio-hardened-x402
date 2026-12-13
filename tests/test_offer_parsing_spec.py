@@ -605,13 +605,13 @@ async def test_gateway_v1_offer_hash_binds_body_bytes():
     captured: dict[str, object] = {}
     signed: list[PaymentDetails] = []
     client = _client(handler, signed)
-    original = client._pipeline.apply
+    original = client._pipeline.screen
 
     async def spy(details, **kwargs):
         captured.update(kwargs)
         return await original(details, **kwargs)
 
-    client._pipeline.apply = spy  # type: ignore[method-assign]
+    client._pipeline.screen = spy  # type: ignore[method-assign]
     async with client:
         await client.get(URL)
     # The hash is over the 402 body bytes exactly as the server sent them.

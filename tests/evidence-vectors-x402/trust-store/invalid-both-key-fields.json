@@ -1,0 +1,10 @@
+{
+  "_reason": "an entry carrying the other algorithm's key field is refused",
+  "document": {
+    "s": {
+      "alg": "hmac-sha256",
+      "key": "shared-key",
+      "public_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+    }
+  }
+}

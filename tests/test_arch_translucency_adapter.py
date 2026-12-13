@@ -3,6 +3,8 @@ that turns a signed degradation envelope into a trusted SLOTrigger (v0.7.0)."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
 from presidio_x402.arch_translucency_adapter import (
@@ -49,8 +51,18 @@ def _envelope(content: dict, *, signer: str, key: str, **ref_override) -> dict:
     }
 
 
+def _now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
 def _content(value: int = 420, threshold: int = 200) -> dict:
-    return {"slo": "p99_latency_ms", "value": value, "threshold": threshold, "window": "5m"}
+    return {
+        "slo": "p99_latency_ms",
+        "value": value,
+        "threshold": threshold,
+        "window": "5m",
+        "observed_at": _now_iso(),
+    }
 
 
 def _adapter(**kw) -> ArchTranslucencyAdapter:
@@ -126,7 +138,13 @@ def test_field_map_override():
     adapter = ArchTranslucencyAdapter(
         trust, field_map={"value": "observed_ms", "threshold": "budget_ms"}
     )
-    content = {"slo": "p99", "observed_ms": 500, "budget_ms": 200, "window": "1m"}
+    content = {
+        "slo": "p99",
+        "observed_ms": 500,
+        "budget_ms": 200,
+        "window": "1m",
+        "observed_at": _now_iso(),
+    }
     env = _envelope(content, signer=DEFAULT_ARCH_SIGNER, key=ARCH_PRIV)
     t = adapter.build_trigger_strict(env)
     assert t.value == 500 and t.threshold == 200 and t.degraded is True

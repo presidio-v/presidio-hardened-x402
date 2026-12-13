@@ -71,6 +71,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from .bindings.x402 import caip2_for_network
 from .decision_ref import (
     DecisionRefError,
     _utcnow_ms_z,  # deliberately shared: both artifacts must timestamp identically
@@ -339,16 +340,26 @@ class SettlementFacts:
     correlation procedure, and it is required rather than optional: without a log
     index there is no key on which a downstream ledger can enforce "one
     settlement → one leg".
+
+    ``success`` and ``network`` are the facilitator's outcome flag and the rail's
+    network label from the echo. They gate the export (:func:`export_bundle`
+    refuses unless ``success`` is ``True``) but are **not** committed to the
+    signed content: the settlement-ref keeps its four-fact format, so bundles
+    signed before 0.17.0 and the cross-language vectors still verify. ``None``
+    means "not stated", which the export treats as not successful.
     """
 
     chain: str
     tx_hash: str
     block_number: int
     log_index: int
+    success: bool | None = None
+    network: str | None = None
 
     def __post_init__(self) -> None:
         chain = _validate_caip2(self.chain)
         object.__setattr__(self, "chain", chain)
+        _validate_outcome(self.success, self.network, chain)
         object.__setattr__(self, "tx_hash", _validate_tx_hash(self.tx_hash, chain))
         object.__setattr__(
             self, "block_number", _validate_index(self.block_number, "block_number")
@@ -382,7 +393,9 @@ class SettlementFacts:
 
         Accepts the record :func:`settlement_facts_record` writes — including the
         ``payer`` and ``receipt_hash`` fields, which are read and *dropped*: the
-        join commits to the transaction, never to the counterparty.
+        join commits to the transaction, never to the counterparty. ``success``
+        and ``network`` are carried when present (a signed settlement-ref content
+        has neither, so both stay optional here).
         """
         if not isinstance(raw, Mapping):
             raise TreasuryBindingError("settlement facts must be a JSON object")
@@ -399,7 +412,90 @@ class SettlementFacts:
             tx_hash=raw["tx_hash"],  # type: ignore[arg-type]
             block_number=raw["block_number"],  # type: ignore[arg-type]
             log_index=raw["log_index"],  # type: ignore[arg-type]
+            success=raw.get("success"),  # type: ignore[arg-type]
+            network=raw.get("network"),  # type: ignore[arg-type]
         )
+
+
+def _validate_outcome(success: object, network: object, chain: str) -> None:
+    """Type-check the echo's outcome fields and their agreement with ``chain``.
+
+    Threat: an edited settlement file that keeps a foreign-chain ``network``
+    label beside a ``chain`` rewritten to match the decision. A label that maps
+    to a chain must map to *this* chain. A label with no mapping is kept as is:
+    the chain was then completed by the operator, and the export still binds it
+    to the decision's network. ``success`` must be a JSON boolean: a string
+    ``"false"`` is truthy, and truthiness is not consent.
+    """
+    if success is not None and not isinstance(success, bool):
+        raise TreasuryBindingError(
+            f"settlement 'success' must be true, false or absent (got {type(success).__name__})"
+        )
+    if network is None:
+        return
+    if not isinstance(network, str) or not network or len(network) > 128:
+        raise TreasuryBindingError("settlement 'network' must be a non-empty string of <= 128")
+    mapped = caip2_for_network(network)
+    if mapped is not None and mapped != chain:
+        raise TreasuryBindingError(
+            f"settlement network {network!r} is chain {mapped!r}, not the stated chain {chain!r}"
+        )
+
+
+def decision_chain(content: object) -> str | None:
+    """CAIP-2 chain of a ``payment-decision@1`` content's ``actor.network``, or ``None``."""
+    actor = content.get("actor") if isinstance(content, Mapping) else None
+    network = actor.get("network") if isinstance(actor, Mapping) else None
+    return caip2_for_network(network) if isinstance(network, str) else None
+
+
+def _check_settlement_outcome(content: Mapping[str, object], facts: SettlementFacts) -> None:
+    """Refuse to sign a join the signed payment does not support (2026-11-29 audit N3).
+
+    Threat: the settlement echo is asserted by the payee, a lower-trust party. A
+    hostile or broken payee can echo a failed settlement or a transaction on
+    another chain; signing that join would let a verifying bundle say this
+    decision authorised it. Denials first: no stated success, then a decision
+    network with no chain id, then a chain that differs from it.
+    """
+    if facts.success is not True:
+        raise TreasuryBindingError(
+            "refusing to join a settlement the facilitator did not report as successful "
+            "('success' must be true in the settlement facts)"
+        )
+    expected = decision_chain(content)
+    if expected is None:
+        raise TreasuryBindingError(
+            "refusing to join: the decision's actor.network has no CAIP-2 chain id, so the "
+            "settlement chain cannot be bound to the signed payment"
+        )
+    if facts.chain != expected:
+        raise TreasuryBindingError(
+            f"refusing to join a settlement on chain {facts.chain!r} to a decision signed for "
+            f"chain {expected!r}"
+        )
+
+
+def settlement_echo_refusal(
+    status_code: int, receipt: SettlementReceipt, signed_network: str
+) -> str | None:
+    """Why a captured settlement echo must not be recorded, or ``None`` to record it.
+
+    Threat: the payee answers the paid retry with a receipt of its choosing. A
+    record is the input to a signed join, so only a receipt consistent with the
+    payment that was signed is kept: a 2xx paid response, ``success`` true, and
+    the echoed chain equal to the chain of the signed offer's network.
+    """
+    if not 200 <= status_code < 300:
+        return f"paid response status {status_code} is not 2xx"
+    if receipt.success is not True:
+        return "settlement echo does not report success"
+    expected = caip2_for_network(signed_network)
+    if expected is None:
+        return "signed network has no CAIP-2 chain id"
+    if receipt.chain != expected:
+        return f"echoed chain {receipt.chain or '<unmapped>'} differs from signed chain {expected}"
+    return None
 
 
 def settlement_facts_record(
@@ -604,6 +700,7 @@ REASON_SIGNER_MISMATCH = "signer_mismatch"
 REASON_NON_TERMINAL_VERDICT = "non_terminal_verdict"
 REASON_IDENTITY_BOUNDS = "identity_bounds"
 REASON_SUMMARY_MISMATCH = "summary_mismatch"
+REASON_NETWORK_MISMATCH = "network_mismatch"
 
 
 @dataclass(frozen=True)
@@ -719,6 +816,9 @@ def verify_bundle(
        here (``identity_bounds``).
     5. **settlement** — content hash, field domain, and signature
        (``settlement_*``), plus the join to the decision (``join_mismatch``).
+    5a. **network** — the settlement chain must be the CAIP-2 chain of the
+       decision's ``actor.network`` (``network_mismatch``). A decision network
+       with no chain id fails here too: the join cannot be bound to it.
     6. **signer pinning** — both envelopes must be signed by the signer the
        bundle's ``trust_store_ref`` names (``signer_mismatch``). A join signed by
        a *different* trusted party is not the decision signer's assertion, and
@@ -802,6 +902,25 @@ def verify_bundle(
         )
     checked.append("settlement")
 
+    settlement_content = settlement_envelope.get("settlement")
+    facts = SettlementFacts.from_mapping(
+        settlement_content.get("settlement") if isinstance(settlement_content, Mapping) else {}
+    )
+    # Threat (2026-11-29 audit N3): a join to a transaction on another chain than
+    # the one the decision was signed for. Re-checked on the read path so a bundle
+    # from a producer without the export gate fails here too.
+    expected_chain = decision_chain(content)
+    if expected_chain is None or facts.chain != expected_chain:
+        return _fail(
+            REASON_NETWORK_MISMATCH,
+            detail=f"settlement chain={facts.chain!r} decision chain={expected_chain!r}",
+            decision_ref=decision.decision_ref,
+            settlement_ref=settlement_ref,
+            verdict=decision.verdict,
+            checked=tuple(checked),
+        )
+    checked.append("network")
+
     pinned = trust_ref.get("signer")
     decision_signer = _envelope_signer(decision_envelope)
     settlement_signer = _envelope_signer(settlement_envelope)
@@ -819,11 +938,6 @@ def verify_bundle(
         )
     checked.append("signer")
 
-    settlement_content = settlement_envelope.get("settlement")
-    facts = SettlementFacts.from_mapping(
-        settlement_content.get("settlement") if isinstance(settlement_content, Mapping) else {}
-    )
-
     # Every join fact is mirrored outside the signed content for a consumer's
     # convenience — once at the bundle top level, and again as companion fields on
     # the settlement envelope (settlement_ref/artifact_hash/settlement_key/
@@ -840,24 +954,7 @@ def verify_bundle(
         "settlement_key": facts.settlement_key,
         "verdict": decision.verdict,
     }
-    # (field name on the object, the object, the derived key it must equal)
-    mirrors: list[tuple[str, Mapping[str, object], str]] = [
-        ("decision_ref", bundle, "decision_ref"),
-        ("settlement_ref", bundle, "settlement_ref"),
-        ("settlement_key", bundle, "settlement_key"),
-        ("verdict", bundle, "verdict"),
-        ("decision_ref", settlement_envelope, "decision_ref"),
-        ("settlement_ref", settlement_envelope, "settlement_ref"),
-        ("artifact_hash", settlement_envelope, "settlement_ref"),
-        ("settlement_key", settlement_envelope, "settlement_key"),
-    ]
-    bad: dict[str, object] = {}
-    for name, obj, key in mirrors:
-        where = "bundle" if obj is bundle else "settlement_ref_envelope"
-        if name not in obj:
-            bad[f"{where}.{name}"] = "<absent>"
-        elif obj.get(name) != derived[key]:
-            bad[f"{where}.{name}"] = obj.get(name)
+    bad = _mirror_mismatches(bundle, settlement_envelope, derived)
     if bad:
         return _fail(
             REASON_SUMMARY_MISMATCH,
@@ -878,6 +975,33 @@ def verify_bundle(
         verdict=decision.verdict,
         checked=tuple(checked),
     )
+
+
+def _mirror_mismatches(
+    bundle: Mapping[str, object],
+    settlement_envelope: Mapping[str, object],
+    derived: Mapping[str, object],
+) -> dict[str, object]:
+    """Every unsigned mirror that is absent or differs from the derived truth."""
+    # (field name on the object, the object, the derived key it must equal)
+    mirrors: list[tuple[str, Mapping[str, object], str]] = [
+        ("decision_ref", bundle, "decision_ref"),
+        ("settlement_ref", bundle, "settlement_ref"),
+        ("settlement_key", bundle, "settlement_key"),
+        ("verdict", bundle, "verdict"),
+        ("decision_ref", settlement_envelope, "decision_ref"),
+        ("settlement_ref", settlement_envelope, "settlement_ref"),
+        ("artifact_hash", settlement_envelope, "settlement_ref"),
+        ("settlement_key", settlement_envelope, "settlement_key"),
+    ]
+    bad: dict[str, object] = {}
+    for name, obj, key in mirrors:
+        where = "bundle" if obj is bundle else "settlement_ref_envelope"
+        if name not in obj:
+            bad[f"{where}.{name}"] = "<absent>"
+        elif obj.get(name) != derived[key]:
+            bad[f"{where}.{name}"] = obj.get(name)
+    return bad
 
 
 def _envelope_signer(envelope: Mapping[str, object]) -> str | None:
@@ -911,8 +1035,10 @@ def export_bundle(
     decision envelope does not self-verify against ``trust_store`` (every layer,
     including the signature — a bundle whose signature was never checked is not
     evidence of anything); the verdict is non-terminal; an identity string is
-    out of bounds; the settlement facts are out of domain; or the settlement-ref
-    would be signed by an identity other than the decision's signer.
+    out of bounds; the settlement facts are out of domain; the facts do not say
+    the settlement succeeded, or name another chain than the decision's network
+    (2026-11-29 audit N3); or the settlement-ref would be signed by an identity
+    other than the decision's signer.
 
     ``trust_store`` is required rather than optional on purpose. "Refuses to
     export a non-verifying envelope" is a claim about the *signature* too, and
@@ -938,6 +1064,7 @@ def export_bundle(
     if not isinstance(content, Mapping):
         raise TreasuryBindingError("decision envelope carries no payment_decision content")
     check_identity_bounds(content)
+    _check_settlement_outcome(content, facts)
 
     decision_signer = _envelope_signer(decision_envelope)
     effective_signer = signer or decision_signer

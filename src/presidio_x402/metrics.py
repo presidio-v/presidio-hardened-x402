@@ -111,7 +111,7 @@ class MetricsCollector:
         ----------
         reason:
             Block reason: ``"pii"``, ``"wallet"``, ``"wallet_rotation"``, ``"policy"``,
-            ``"replay"``, ``"mpa"``, ``"error"``.
+            ``"replay"``, ``"mpa"``, ``"capability"``, ``"slo"``, ``"error"``.
         amount_usd:
             Payment amount (if known at block time).
         """

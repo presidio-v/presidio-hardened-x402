@@ -93,3 +93,69 @@ class TestInstallLogRedaction:
         install_log_redaction()
         child = logging.getLogger("presidio_x402.brand_new_child")
         assert any(isinstance(f, RedactingFilter) for f in child.filters)
+
+
+class TestLateLoggersAndExceptions:
+    """C12: loggers created after import and exception text are scrubbed too."""
+
+    def test_email_redacted(self):
+        out = SecretRedactor().redact("no account for alice.smith+x@example.com here")
+        assert "alice.smith+x@example.com" not in out
+        assert "***REDACTED-EMAIL***" in out
+
+    def test_logger_created_after_import_is_redacted_without_reinstall(self, caplog):
+        late = logging.getLogger("presidio_x402.created_after_import_c12")
+        assert not late.filters  # no per-logger filter: only the namespace path covers it
+        with caplog.at_level(logging.INFO, logger="presidio_x402"):
+            late.info("leaked Bearer %s now", "abc.def.ghi")
+        assert "abc.def.ghi" not in caplog.text
+        assert "Bearer ***REDACTED***" in caplog.text
+
+    def test_lazy_capability_enforcer_logger_is_redacted(self, caplog):
+        lazy = logging.getLogger("presidio_x402.capability_enforcer")
+        with caplog.at_level(logging.ERROR, logger="presidio_x402"):
+            lazy.error("verifier said sk_live_abcDEF123456")
+        assert "abcDEF123456" not in caplog.text
+
+    def test_exception_traceback_is_scrubbed(self, caplog):
+        late = logging.getLogger("presidio_x402.created_after_import_exc")
+        with caplog.at_level(logging.ERROR, logger="presidio_x402"):
+            try:
+                raise ValueError("no wallet for alice@example.com, key 0x" + "d" * 64)
+            except ValueError:
+                late.exception("lookup failed")
+        assert "lookup failed" in caplog.text
+        assert "ValueError" in caplog.text  # the traceback itself survives
+        assert "alice@example.com" not in caplog.text
+        assert "d" * 64 not in caplog.text
+        assert "***REDACTED-EMAIL***" in caplog.text
+        record = caplog.records[-1]
+        assert record.exc_info is None  # no raw exception left for a handler to re-render
+
+    def test_namespace_handler_is_first_and_single(self):
+        install_log_redaction()
+        install_log_redaction()
+        handlers = logging.getLogger("presidio_x402").handlers
+        redacting = [h for h in handlers if any(isinstance(f, RedactingFilter) for f in h.filters)]
+        assert len(redacting) == 1
+        assert handlers[0] is redacting[0]
+
+    def test_last_resort_output_preserved_and_redacted(self, monkeypatch):
+        # An application with no logging configured must still see ERRORs on stderr
+        # (the stdlib lastResort), and they must be scrubbed.
+        import io
+
+        stream = io.StringIO()
+        monkeypatch.setattr(logging, "lastResort", logging.StreamHandler(stream))
+        monkeypatch.setattr(logging.getLogger(), "handlers", [])
+        logging.getLogger("presidio_x402.created_after_import_lr").error("contact bob@example.com")
+        assert "contact ***REDACTED-EMAIL***" in stream.getvalue()
+        assert "bob@example.com" not in stream.getvalue()
+
+    def test_unrenderable_message_drops_args(self):
+        record = logging.LogRecord(
+            "presidio_x402.x", logging.INFO, __file__, 1, "%d %d", ("sk_live_abc123",), None
+        )
+        RedactingFilter().filter(record)
+        assert record.args is None
+        assert "sk_live_abc123" not in record.getMessage()

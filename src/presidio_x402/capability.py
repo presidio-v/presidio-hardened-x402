@@ -562,19 +562,35 @@ def _window_subset(parent: Caveats, child: Caveats) -> None:
         )
 
 
+# The rolling budget window a grant that leaves ``window_seconds`` unset runs
+# under. It is the ``PolicyConfig.window_seconds`` default; a test pins the two
+# together. Attenuation and the PolicyEngine bridge both read the window through
+# :func:`_effective_window_seconds` so they can never disagree on what "unset"
+# means.
+_DEFAULT_WINDOW_SECONDS = 86_400
+
+
+def _effective_window_seconds(window_seconds: int | None) -> int:
+    """The rolling budget window actually enforced: unset means the default."""
+    return _DEFAULT_WINDOW_SECONDS if window_seconds is None else window_seconds
+
+
 def _window_seconds_narrows(parent: Caveats, child: Caveats) -> None:
     """``window_seconds`` sizes the rolling aggregate ledger window.
 
     For a fixed aggregate cap, a shorter rolling window evicts spend sooner and
-    admits more throughput over time. A child may therefore only keep or lengthen
-    the parent's budget window. Dropping a parent-set window is also a broadening.
+    admits more throughput over time, so a child may only keep or lengthen the
+    parent's *effective* window. Threat: comparing raw values let a parent with
+    no window (enforced as 86 400 s) delegate a 60 s window, turning the parent's
+    signed daily cap into a per-minute cap.
     """
-    if parent.window_seconds is None:
-        return
-    if child.window_seconds is None or child.window_seconds < parent.window_seconds:
+    parent_window = _effective_window_seconds(parent.window_seconds)
+    child_window = _effective_window_seconds(child.window_seconds)
+    if child_window < parent_window:
         raise CapabilityError(
-            "attenuation violation: child window_seconds is shorter than / drops parent's "
-            "(a shorter budget window evicts spend sooner — would broaden authority)"
+            f"attenuation violation: child effective window_seconds={child_window} is "
+            f"shorter than parent's {parent_window} (a shorter budget window evicts "
+            "spend sooner — would broaden authority)"
         )
 
 
@@ -706,7 +722,6 @@ def _intersect(grants: Sequence[Grant]) -> Caveats:
     """
     max_call: Decimal | None = None
     daily: Decimal | None = None
-    window: int | None = None
     vfrom: datetime | None = None
     vuntil: datetime | None = None
     prefixes: tuple[str, ...] | None = None
@@ -715,7 +730,6 @@ def _intersect(grants: Sequence[Grant]) -> Caveats:
         c = g.caveats
         max_call = _tighter_cap(max_call, c.max_per_call_usd)
         daily = _tighter_cap(daily, c.daily_limit_usd)
-        window = _tighter_window(window, c.window_seconds)
         if c.valid_from is not None:
             vfrom = c.valid_from if vfrom is None else max(vfrom, c.valid_from)
         if c.valid_until is not None:
@@ -728,7 +742,7 @@ def _intersect(grants: Sequence[Grant]) -> Caveats:
     return Caveats(
         max_per_call_usd=max_call,
         daily_limit_usd=daily,
-        window_seconds=window,
+        window_seconds=_chain_window(grants),
         valid_from=vfrom,
         valid_until=vuntil,
         endpoint_prefixes=prefixes,
@@ -744,13 +758,17 @@ def _tighter_cap(current, candidate):
     return min(current, candidate)
 
 
-def _tighter_window(current: int | None, candidate: int | None) -> int | None:
-    """The tighter aggregate window is the longer one."""
-    if candidate is None:
-        return current
-    if current is None:
-        return candidate
-    return max(current, candidate)
+def _chain_window(grants: Sequence[Grant]) -> int | None:
+    """The tighter aggregate window across a chain is the longest *effective* one.
+
+    ``None`` only when no hop sets a window (the bridge then applies the default);
+    once any hop sets one, an unset hop counts as the default window, never as
+    "unconstrained", so a short hop cannot undercut an unset ancestor.
+    """
+    windows = [g.caveats.window_seconds for g in grants]
+    if all(w is None for w in windows):
+        return None
+    return max(_effective_window_seconds(w) for w in windows)
 
 
 def verify_chain(
@@ -912,6 +930,6 @@ def policy_config_from_chain(chain: VerifiedGrantChain, *, agent_id: str | None 
         max_per_call_usd=float(eff.max_per_call_usd) if eff.max_per_call_usd is not None else None,
         daily_limit_usd=float(eff.daily_limit_usd) if eff.daily_limit_usd is not None else None,
         per_endpoint=per_endpoint,
-        window_seconds=eff.window_seconds if eff.window_seconds is not None else 86_400,
+        window_seconds=_effective_window_seconds(eff.window_seconds),
         agent_id=agent_id or chain.subject,
     )

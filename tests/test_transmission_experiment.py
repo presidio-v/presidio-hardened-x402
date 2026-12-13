@@ -13,6 +13,7 @@ import asyncio
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -202,6 +203,30 @@ def test_summary_renders(results):
 # ---------------------------------------------------------------------------
 
 
+# httpx advertises zstd in Accept-Encoding when the optional zstandard package is
+# installed (langsmith, in the langchain extra, pulls it in), so the header records
+# the test machine, not the gateway. Mask its value and take exactly those bytes out
+# of byte_length; every other byte is still compared.
+_ACCEPT_ENCODING = re.compile(r"(?im)^(accept-encoding: )(.*?)(\r?)$")
+
+
+def _comparable(results: dict) -> dict:
+    out = normalise_results(results)
+    for run in out["runs"]:
+        for m in run["messages"]:
+            masked = 0
+
+            def _mask(match: re.Match[str]) -> str:
+                nonlocal masked
+                masked += len(match.group(2))
+                return match.group(1) + "<enc>" + match.group(3)
+
+            m["raw"] = _ACCEPT_ENCODING.sub(_mask, m["raw"])
+            if "byte_length" in m:
+                m["byte_length"] -= masked
+    return out
+
+
 def _committed(pii_mode: str, gateway: bool) -> dict:
     path = RESULTS_DIR / output_names(pii_mode, gateway)[0]
     if not path.exists():
@@ -218,7 +243,7 @@ def test_committed_results_match_fresh_run(pii_mode, results):
     if pii_mode == "nlp" and importlib.util.find_spec("en_core_web_lg") is None:
         pytest.skip("en_core_web_lg not installed")
     fresh = results if pii_mode == "regex" else asyncio.run(run_experiment("nlp"))
-    assert normalise_results(fresh) == normalise_results(_committed(pii_mode, False))
+    assert _comparable(fresh) == _comparable(_committed(pii_mode, False))
 
 
 @pytest.mark.parametrize("pii_mode", ["regex", "nlp"])
@@ -251,4 +276,4 @@ def test_committed_gateway_offer_parsing_results_match_fresh_run(pii_mode, tmp_p
         capture_output=True,
     )
     fresh = json.loads((tmp_path / output_names(pii_mode, True)[0]).read_text("utf-8"))
-    assert normalise_results(fresh) == normalise_results(committed)
+    assert _comparable(fresh) == _comparable(committed)

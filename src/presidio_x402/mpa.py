@@ -380,6 +380,9 @@ class ApprovalRequest:
     currency: str
     network: str
     amount_usd: float
+    # Token contract the payment is made in. Without it an approver sees an
+    # amount but not which token, so a swapped asset would pass unnoticed.
+    asset: str = ""
 
 
 @dataclass(frozen=True)
@@ -391,12 +394,59 @@ class ApprovalResponse:
     reason: str | None = None
 
 
+def parse_webhook_approval(approver_id: str, body: bytes) -> ApprovalResponse:
+    """Decide one webhook approver's vote from the raw response body.
+
+    Approval requires a JSON object whose ``approved`` member is the JSON
+    boolean ``true``. Anything else is a denial: a body that does not parse, a
+    non-object (list, string, number), a missing key, or a truthy look-alike
+    such as ``"false"``, ``"no"``, ``1`` or ``[0]``. A truthiness test would let
+    any of those approve an irreversible payment, so none is accepted.
+    """
+    try:
+        data: object = json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        return _webhook_denial(approver_id, "response is not valid JSON")
+    if not isinstance(data, dict):
+        return _webhook_denial(approver_id, "response is not a JSON object")
+    vote = data.get("approved")
+    if vote is not True and vote is not False:
+        # A look-alike ("false", 1, [0], missing) signals a broken or hostile
+        # approver; log it so the denial is visible, not silent.
+        return _webhook_denial(approver_id, "approved is not a JSON boolean")
+    if vote is False:
+        reason = data.get("reason")
+        return ApprovalResponse(
+            approver_id=approver_id,
+            approved=False,
+            reason=reason if isinstance(reason, str) else "approver denied",
+        )
+    reason = data.get("reason")
+    return ApprovalResponse(
+        approver_id=approver_id,
+        approved=True,
+        reason=reason if isinstance(reason, str) else None,
+    )
+
+
+def _webhook_denial(approver_id: str, reason: str) -> ApprovalResponse:
+    """Record a malformed webhook response as a denial, never an approval."""
+    logger.warning("MPA webhook response from %s denied: %s", approver_id, reason)
+    return ApprovalResponse(approver_id=approver_id, approved=False, reason=reason)
+
+
 def _canonical_payload(details: PaymentDetails, amount_usd: float, timestamp: int) -> bytes:
     """Build a deterministic canonical bytes payload for HMAC countersignature.
 
     The approver's signing *timestamp* is part of the signed material so the
     engine can enforce a freshness window and reject replayed signatures (F-8).
     """
+    # Known gap: the countersignature does not bind the token contract
+    # (details.asset), so a signature over an offer also verifies for one that
+    # names a different token contract under the same currency label and
+    # network. Adding the field
+    # here would break every existing approver's signer; closing it needs a
+    # versioned payload (founder decision). Webhook requests do carry asset.
     canonical = json.dumps(
         {
             "resource_url": details.resource_url,
@@ -465,11 +515,14 @@ class MPAEngine:
         amount_usd: float,
         *,
         provided_signatures: dict[str, str] | None = None,
-    ) -> None:
+    ) -> Literal["skipped", "approved"]:
         """Request multi-party approval for a payment.
 
-        Payments below ``config.min_amount_usd`` are approved immediately
-        without contacting any approvers.
+        Payments below ``config.min_amount_usd`` are let through without
+        contacting any approvers; the return value says which case applied, so
+        callers do not record a skip as an approval.
+
+        Returns ``"skipped"`` (below ``min_amount_usd``) or ``"approved"``.
 
         Parameters
         ----------
@@ -497,7 +550,7 @@ class MPAEngine:
                 amount_usd,
                 self.config.min_amount_usd,
             )
-            return
+            return "skipped"
 
         webhook_approvers = [a for a in self.config.approvers if a.mode == "webhook"]
         crypto_approvers = [a for a in self.config.approvers if a.mode == "crypto"]
@@ -550,7 +603,10 @@ class MPAEngine:
                     _canonical_payload(details, amount_usd, ts),
                     hashlib.sha256,
                 ).hexdigest()
-                if hmac.compare_digest(expected, hexsig.lower()):
+                # compare_digest raises TypeError on non-ASCII str; compare bytes so a
+                # hostile signature is a mismatch, not an exception after the commit.
+                given = hexsig.lower().encode("utf-8", "surrogatepass")
+                if hmac.compare_digest(expected.encode("ascii"), given):
                     approved_ids.add(approver.approver_id)
                     logger.info("MPA crypto approval verified: %s", approver.approver_id)
                 else:
@@ -580,6 +636,7 @@ class MPAEngine:
                 currency=details.currency,
                 network=details.network,
                 amount_usd=amount_usd,
+                asset=details.asset,
             )
             try:
                 responses = await asyncio.wait_for(
@@ -627,6 +684,7 @@ class MPAEngine:
             self.config.threshold,
             sorted(approved_ids),
         )
+        return "approved"
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -661,6 +719,7 @@ class MPAEngine:
             "amount": request_data.amount,
             "currency": request_data.currency,
             "network": request_data.network,
+            "asset": request_data.asset,
             "amount_usd": request_data.amount_usd,
         }
         try:
@@ -744,12 +803,7 @@ class MPAEngine:
                         reason="response HMAC verification failed",
                     )
 
-            data: dict[str, Any] = resp.json()
-            return ApprovalResponse(
-                approver_id=approver.approver_id,
-                approved=bool(data.get("approved", False)),
-                reason=data.get("reason"),
-            )
+            return parse_webhook_approval(approver.approver_id, resp.content)
         except Exception as exc:
             logger.warning("MPA webhook error for %s: %s", approver.approver_id, exc)
             return ApprovalResponse(

@@ -555,7 +555,9 @@ async def test_non_finite_or_negative_amount_rejected(bad_amount):
             return_value=httpx.Response(402, headers={"X-PAYMENT": _amount_header(bad_amount)})
         )
         async with _make_client(policy={"max_per_call_usd": 0.01}) as client:
-            with pytest.raises(X402PaymentError, match="finite non-negative"):
+            # Refused by the parser's amount grammar since 0.16.0 (claims pass C05),
+            # before pricing; the pricing check below it still backs this up.
+            with pytest.raises(X402PaymentError, match="maxAmountRequired|finite non-negative"):
                 await client.get("https://api.example.com/v1/data")
 
 

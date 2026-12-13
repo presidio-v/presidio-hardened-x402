@@ -72,6 +72,7 @@ def _facts(**overrides) -> SettlementFacts:
         "tx_hash": TX_HASH,
         "block_number": 19_284_411,
         "log_index": 7,
+        "success": True,
     }
     kwargs.update(overrides)
     return SettlementFacts(**kwargs)
@@ -139,6 +140,7 @@ def test_exported_bundle_verifies_end_to_end(bundle_fixture):
         "terminal",
         "identity",
         "settlement",
+        "network",
         "signer",
         "summary",
     )
@@ -687,7 +689,9 @@ def _cli_files(tmp_path, bundle_fixture):
     (tmp_path / "env.json").write_text(json.dumps(envelope), encoding="utf-8")
     (tmp_path / "trust.json").write_text(json.dumps(trust), encoding="utf-8")
     (tmp_path / "key").write_text(priv + "\n", encoding="utf-8")
-    receipt = SettlementReceipt(network="base-sepolia", chain="eip155:84532", tx_hash=TX_HASH)
+    receipt = SettlementReceipt(
+        network="base-sepolia", chain="eip155:84532", tx_hash=TX_HASH, success=True
+    )
     record = settlement_facts_record(receipt, decision_ref=envelope["decision_ref"])
     record["block_number"] = 19_284_411
     record["log_index"] = 7

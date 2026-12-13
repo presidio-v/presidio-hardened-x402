@@ -287,30 +287,50 @@ def parse_document(doc: object) -> list[EvidenceRef]:
     return [_parse_ref(entry) for entry in entries]
 
 
+# Which key field each algorithm reads. The field name is part of the trust
+# decision: an Ed25519 public key is public, so if it could ever be read as an
+# HMAC secret anyone holding it could forge evidence that verifies.
+_KEY_FIELD_BY_ALG = {"ed25519": "public_key", "hmac-sha256": "key"}
+
+
+def _object_trust_entry(signer: str, value: Mapping[str, object]) -> dict[str, object]:
+    """Normalise an object trust entry; ``alg`` is mandatory and fixes the key field.
+
+    Threat: an entry without ``alg`` (or with the other algorithm's key field) used
+    to default to HMAC and fall back to ``public_key`` as the HMAC secret, so a
+    public verification key became a forgery key. No default, no fallback.
+    """
+    alg = value.get("alg")
+    if alg is None:
+        raise EvidenceError(f"trust entry {signer!r}: 'alg' is required for an object entry")
+    if alg not in SIGNING_ALGORITHMS:
+        raise EvidenceError(f"trust entry {signer!r}: unknown alg {alg!r}")
+    field = _KEY_FIELD_BY_ALG[alg]
+    wrong = [other for other in _KEY_FIELD_BY_ALG.values() if other != field and other in value]
+    if wrong:
+        raise EvidenceError(
+            f"trust entry {signer!r}: alg {alg!r} takes {field!r}, not {wrong[0]!r}"
+        )
+    raw = value.get(field)
+    keys = [raw] if isinstance(raw, str) else raw
+    if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k for k in keys):
+        raise EvidenceError(f"trust entry {signer!r}: missing or invalid {field!r}")
+    return {"alg": alg, "keys": list(keys)}
+
+
 def _normalise_trust_entry(signer: str, value: object) -> dict[str, object]:
     """Normalise a trust-store entry to ``{'alg', 'keys'}`` (``keys`` a list).
 
-    A bare string is an HMAC secret (back-compat); an object declares ``alg`` and
-    key material (``public_key``/``key``, single value or list for rotation).
+    A bare string is an HMAC secret (legacy form). An object must declare ``alg``;
+    ``ed25519`` reads only ``public_key``, ``hmac-sha256`` reads only ``key``
+    (single value or list for rotation).
     """
     if isinstance(value, str):
         if not value:
             raise EvidenceError(f"trust entry {signer!r}: empty HMAC secret")
         return {"alg": "hmac-sha256", "keys": [value]}
     if isinstance(value, Mapping):
-        alg = value.get("alg", "hmac-sha256")
-        if alg not in SIGNING_ALGORITHMS:
-            raise EvidenceError(f"trust entry {signer!r}: unknown alg {alg!r}")
-        raw = value.get("public_key") if alg == "ed25519" else value.get("key")
-        raw = raw if raw is not None else (value.get("key") or value.get("public_key"))
-        keys = [raw] if isinstance(raw, str) else raw
-        if (
-            not isinstance(keys, list)
-            or not keys
-            or not all(isinstance(k, str) and k for k in keys)
-        ):
-            raise EvidenceError(f"trust entry {signer!r}: missing or invalid key material")
-        return {"alg": alg, "keys": list(keys)}
+        return _object_trust_entry(signer, value)
     raise EvidenceError(f"trust entry {signer!r}: must be a string or an object")
 
 
@@ -375,8 +395,8 @@ def verify_ref(ref: EvidenceRef | Mapping[str, object], trust: Mapping[str, obje
                 if isinstance(entry, Mapping) and "keys" in entry
                 else _normalise_trust_entry(signer, entry)
             )
-            alg = norm["alg"]
-            keys = norm["keys"]
+            alg = norm.get("alg")
+            keys = norm.get("keys")
             if alg not in SIGNING_ALGORITHMS or not isinstance(keys, list):
                 raise EvidenceError(f"trust entry {signer!r}: invalid normalised trust entry")
             set_span_attribute(span, "presidio_x402.evidence.algorithm", alg)

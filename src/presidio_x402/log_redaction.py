@@ -15,6 +15,19 @@ enforced for *every* record on that logger and its children — not just the cal
 that remember to redact. This mirrors the family pattern established in
 ``presidio_angellist.hardening`` (family audit recommendation R2, 2026-06-06).
 
+Two paths carry the filter. It sits on every namespace logger that exists at
+install time, and on a handler placed first on the ``presidio_x402`` logger. Every
+record from a child logger propagates through that handler before it reaches the
+root handlers, so a child logger created *after* import (a lazily imported module,
+a logger made inside a function) is scrubbed too. The filter also scrubs formatted
+exception tracebacks and stack info, where exception messages tend to carry the
+very values the message text was careful to leave out.
+
+Limits: a child logger created after import that has its own handler, or
+``propagate=False``, emits before the namespace handler sees the record; call
+:func:`install_log_redaction` again after creating it. ``logging.config.dictConfig``
+that configures ``presidio_x402`` replaces its handlers; call it again afterwards.
+
 Note: this does **not** touch the tamper-evident audit trail. ``audit_log`` writes
 JSON-L through its own file/stream writers, not through the ``logging`` module, so
 the HMAC chain and payment records are unaffected.
@@ -24,6 +37,11 @@ from __future__ import annotations
 
 import logging
 import re
+
+# The PII filter's linear-time email scanner: a plain email regex over log text is
+# quadratic on long local-part runs (GHSA-g42v-7x68-5c4x), and log lines can carry
+# attacker-supplied strings.
+from .pii_filter import _EmailScanner
 
 # Each tuple is ``(pattern, replacement)``. Patterns keep a non-secret prefix in a
 # capture group so the redacted line still says *what kind* of secret was scrubbed,
@@ -45,22 +63,41 @@ _SECRET_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 ]
 
 
+_EMAIL_SCANNER = _EmailScanner()
+_EMAIL_REPLACEMENT = "***REDACTED-EMAIL***"
+# Renders exception tracebacks exactly as the stdlib default formatter would.
+_EXC_FORMATTER = logging.Formatter()
+
+
+def _redact_emails(text: str) -> str:
+    parts: list[str] = []
+    pos = 0
+    for match in _EMAIL_SCANNER.finditer(text):
+        parts.append(text[pos : match.start()])
+        parts.append(_EMAIL_REPLACEMENT)
+        pos = match.end()
+    parts.append(text[pos:])
+    return "".join(parts)
+
+
 class SecretRedactor:
-    """Scrubs secret-shaped substrings from a string before it reaches a sink."""
+    """Scrubs secret-shaped substrings and email addresses from text before it reaches a sink."""
 
     def redact(self, text: str) -> str:
         for pattern, replacement in _SECRET_PATTERNS:
             text = pattern.sub(replacement, text)
-        return text
+        return _redact_emails(text)
 
 
 class RedactingFilter(logging.Filter):
     """A ``logging.Filter`` that scrubs secrets from every record at the sink.
 
-    Installed on the ``presidio_x402`` logger at import time. The filter renders
+    Installed on the ``presidio_x402`` loggers at import time. The filter renders
     the record (applying any ``%``-args), redacts the resulting message, stores it
     back on ``record.msg`` and clears ``record.args`` so downstream handlers only
-    ever format already-redacted text.
+    ever format already-redacted text. The traceback is rendered into
+    ``record.exc_text`` and redacted, and ``record.exc_info`` is cleared, so a
+    handler that formats the exception object itself cannot bypass the scrub.
     """
 
     def __init__(self, redactor: SecretRedactor | None = None) -> None:
@@ -70,11 +107,53 @@ class RedactingFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             message = record.getMessage()
-        except Exception:  # pragma: no cover - never let logging crash a payment
-            return True
+        except Exception:
+            # Never let logging crash a payment, and never pass unrendered args on
+            # unscrubbed: a broken format string still drops its arguments.
+            message = f"<unrenderable log message: {record.msg!s}>"
         record.msg = self._redactor.redact(message)
         record.args = None
+        self._scrub_exception(record)
         return True
+
+    def _scrub_exception(self, record: logging.LogRecord) -> None:
+        # Threat: exception messages ("no account for alice@example.com", a
+        # provider error echoing a key) bypass message redaction via the traceback.
+        if record.exc_info and not record.exc_text:
+            record.exc_text = _EXC_FORMATTER.formatException(record.exc_info)
+        if record.exc_text:
+            record.exc_text = self._redactor.redact(record.exc_text)
+        record.exc_info = None
+        if record.stack_info:
+            record.stack_info = self._redactor.redact(record.stack_info)
+
+
+class _NamespaceRedactingHandler(logging.Handler):
+    """First handler on ``presidio_x402``: scrubs every record propagating through it.
+
+    Its filter mutates the shared record in place, so the root handlers that run
+    after it only see redacted text. Being a handler, it would also suppress the
+    stdlib ``lastResort`` output an application with no logging configured relies
+    on (the import-time ERROR about missing keys, for one); ``emit`` restores that
+    by forwarding to ``lastResort`` when it is the only handler on the path.
+    """
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if self._other_handler_on_path(record.name):
+            return
+        last_resort = logging.lastResort
+        if last_resort is not None and record.levelno >= last_resort.level:
+            last_resort.handle(record)
+
+    def _other_handler_on_path(self, name: str) -> bool:
+        current: logging.Logger | None = logging.getLogger(name)
+        while current is not None:
+            if any(not isinstance(h, _NamespaceRedactingHandler) for h in current.handlers):
+                return True
+            if not current.propagate:
+                return False
+            current = current.parent
+        return False
 
 
 _NAMESPACE = "presidio_x402"
@@ -100,13 +179,28 @@ def _namespace_loggers() -> list[logging.Logger]:
     return loggers
 
 
+def _install_namespace_handler(flt: RedactingFilter) -> None:
+    root = logging.getLogger(_NAMESPACE)
+    handler = next((h for h in root.handlers if isinstance(h, _NamespaceRedactingHandler)), None)
+    if handler is None:
+        handler = _NamespaceRedactingHandler()
+    else:
+        root.removeHandler(handler)
+    if not any(isinstance(f, RedactingFilter) for f in handler.filters):
+        handler.addFilter(flt)
+    # First in the list: a handler the application put on this logger must not
+    # format the record before it is scrubbed.
+    root.handlers.insert(0, handler)
+
+
 def install_log_redaction(redactor: SecretRedactor | None = None) -> RedactingFilter:
-    """Attach a :class:`RedactingFilter` to every ``presidio_x402`` logger.
+    """Attach a :class:`RedactingFilter` to every ``presidio_x402`` logger and handler path.
 
     Idempotent and re-runnable: a single filter instance is shared across the
-    namespace, and a logger that already carries it is skipped. Safe to call again
-    after creating new child loggers (it will cover any not yet filtered). Returns
-    the active filter.
+    namespace, a logger that already carries it is skipped, and the namespace
+    handler is moved back to the front rather than duplicated. Child loggers
+    created later are covered through the namespace handler; calling this again
+    also attaches the filter to them directly. Returns the active filter.
     """
     loggers = _namespace_loggers()
     flt: RedactingFilter | None = None
@@ -122,4 +216,5 @@ def install_log_redaction(redactor: SecretRedactor | None = None) -> RedactingFi
     for logger in loggers:
         if not any(isinstance(f, RedactingFilter) for f in logger.filters):
             logger.addFilter(flt)
+    _install_namespace_handler(flt)
     return flt

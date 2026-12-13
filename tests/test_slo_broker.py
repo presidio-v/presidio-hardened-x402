@@ -50,7 +50,10 @@ class _FakeProvider:
         self.calls.append(max_usd)
         if self.raises is not None:
             raise self.raises
-        amount = self.charge if self.charge is not None else max_usd
+        # A decline signs nothing and reports 0; an explicit charge on a non-ok
+        # receipt models a payment that was signed but not confirmed.
+        default = max_usd if self.ok else 0.0
+        amount = self.charge if self.charge is not None else default
         return UpgradeReceipt("fake", "https://compute.io/up", amount, self.ok, "detail")
 
 

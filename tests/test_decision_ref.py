@@ -554,6 +554,37 @@ def test_cli_main_returns_usage_error_on_missing_file(tmp_path, capsys):
     assert "error:" in err
 
 
+@pytest.mark.parametrize(
+    ("content", "needle"),
+    [
+        (b"", "no envelopes"),
+        (b"  \n\n", "no envelopes"),
+        (b"[]", "no envelopes"),
+        (b"42", "must be an envelope object"),
+        (b'"text"', "must be an envelope object"),
+        (b'{"a": 1}\nnot json\n', "line 2: invalid JSON"),
+        (b"\xff\xfe", "error:"),
+    ],
+)
+def test_cli_main_input_errors_exit_2_without_traceback(tmp_path, capsys, content, needle):
+    """Audit 2026-11-01 #11: an empty file used to verify OK (exit 0), and a bad
+    JSON-L line or a scalar raised a traceback. Both are now input errors: exit 2,
+    one line on stderr, nothing claimed verified."""
+    from presidio_x402.decision_ref import main
+
+    envelope_path = tmp_path / "decisions.jsonl"
+    envelope_path.write_bytes(content)
+    trust_path = tmp_path / "trust.json"
+    trust_path.write_text("{}", encoding="utf-8")
+
+    assert main([str(envelope_path), str(trust_path)]) == 2
+    captured = capsys.readouterr()
+    assert needle in captured.err
+    assert len(captured.err.strip().splitlines()) == 1
+    assert "Traceback" not in captured.err
+    assert "OK" not in captured.out
+
+
 def test_conformance_module_exits_with_runner_code(monkeypatch):
     import presidio_x402.conformance.runner as runner
 

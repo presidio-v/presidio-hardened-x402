@@ -9,6 +9,20 @@ updates:
       - "dependencies"
       - "security"
 
+  # Hash-pinned release tooling (publish.yml installs it with --require-hashes).
+  - package-ecosystem: "pip"
+    directory: "/.github/constraints"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    labels:
+      - "dependencies"
+      - "security"
+    groups:
+      release-tooling:
+        patterns:
+          - "*"
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
