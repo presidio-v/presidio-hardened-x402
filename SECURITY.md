@@ -171,6 +171,9 @@ The release workflow (`.github/workflows/publish.yml`, triggered by a signed
   builds are isolated/ephemeral, and the signing identity is a short-lived
   OIDC token from GitHub's control plane that the build steps cannot access —
   so a tampered build cannot forge matching provenance.
+  The build job holds no OIDC or attestation rights: provenance is signed in
+  the publish job, after the founder approves the `release` environment, over
+  the exact files uploaded to PyPI. An unapproved tag gets no provenance.
 - **PEP 740 attestations** on PyPI, published via Trusted Publishing (OIDC, no
   stored API tokens).
 - **CycloneDX SBOM** (`sbom.cdx.json`) generated per release and attached to
