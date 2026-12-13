@@ -1111,15 +1111,20 @@ def _parse_envelope_input(raw: str) -> list[object]:
     try:
         first = json.loads(stripped)
     except json.JSONDecodeError:
-        first = None  # not a single JSON document; try JSON-L below
-    else:
-        if isinstance(first, dict):
-            return [first]
-        if not isinstance(first, list):
-            raise _EnvelopeInputError("input must be an envelope object, an array, or JSON-L")
-        if not first:
-            raise _EnvelopeInputError("no envelopes in input")
-        return first
+        return _parse_envelope_lines(stripped)  # not one JSON document: JSON-L
+    if isinstance(first, dict):
+        return [first]
+    if not isinstance(first, list):
+        raise _EnvelopeInputError("input must be an envelope object, an array, or JSON-L")
+    if not first:
+        raise _EnvelopeInputError("no envelopes in input")
+    return first
+
+
+def _parse_envelope_lines(stripped: str) -> list[object]:
+    """Parse JSON-L envelopes; any bad line is a one-line input error."""
+    import json
+
     envelopes: list[object] = []
     for lineno, line in enumerate(stripped.splitlines(), start=1):
         if not line.strip():

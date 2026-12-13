@@ -281,11 +281,9 @@ def test_reject_short_window_under_unset_parent_window(operator):
 def test_verify_chain_refuses_hand_built_short_window_child(operator, monkeypatch):
     """The mint-time check is advisory; verify_chain is authoritative. A child
     minted with the check bypassed must still be refused on the read path."""
-    import presidio_x402.capability as cap
-
     op_id, _op_priv, op_pub = operator
     root, a_priv = _root_and_key(operator, {"daily_limit_usd": "5.00"})
-    monkeypatch.setattr(cap, "_check_attenuation", lambda parent, child: None)
+    monkeypatch.setattr("presidio_x402.capability._check_attenuation", lambda parent, child: None)
     child = delegate_grant(
         root,
         parent_private_key=a_priv,
