@@ -3,8 +3,10 @@ name: Publish to PyPI
 # Trusted Publisher (OIDC, no stored secrets) + PEP 740 attestations.
 # Triggered by a signed v* tag; the build job verifies that signature, the
 # version and that the commit is on main before building. Build tooling is
-# hash-pinned (.github/constraints/). The publish job runs in the `release`
-# environment, which carries a required-reviewer founder gate.
+# hash-pinned (.github/constraints/). The build job holds no signing rights:
+# build provenance is attested in the publish job, which runs in the `release`
+# environment (required-reviewer founder gate, v* tags only), so no provenance
+# exists for anything the founder did not approve.
 
 on:
   push:
@@ -20,8 +22,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write # OIDC token for GitHub artifact attestations
-      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,24 +80,12 @@ jobs:
         run: |
           python -m pip install --require-hashes -r .github/constraints/twine.txt
           twine check dist/*
-      # Attest and hand off dist/ before anything resolves packages from the index
-      # unpinned (the SBOM job installs the wheel's runtime dependencies).
-      - name: Attest build provenance
-        id: attest
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/*
-      - name: Stage provenance bundle as a release asset
-        # Copy the Sigstore/in-toto attestation bundle to a named file so it can
-        # be attached to the GitHub Release. OpenSSF Scorecard's Signed-Releases
-        # check inspects release assets and recognises `.intoto.jsonl` provenance.
-        run: cp "${{ steps.attest.outputs.bundle-path }}" provenance.intoto.jsonl
+      # Hand off dist/ before anything resolves packages from the index unpinned
+      # (the SBOM job installs the wheel's runtime dependencies).
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-artifacts
-          path: |
-            dist/
-            provenance.intoto.jsonl
+          path: dist/
 
   sbom:
     name: Generate SBOM
@@ -115,7 +103,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-artifacts
-          path: .
+          path: dist/
       - name: Generate SBOM
         run: |
           python -m pip install --require-hashes -r .github/constraints/cyclonedx.txt
@@ -137,13 +125,30 @@ jobs:
     environment:
       name: release
     permissions:
-      id-token: write # OIDC token for PyPI Trusted Publishing + sigstore
-      attestations: write # PEP 740 provenance attestations
+      contents: read
+      id-token: write # OIDC: PyPI Trusted Publishing, sigstore, build provenance
+      attestations: write # build provenance + PEP 740 attestations
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-artifacts
-          path: .
+          path: dist/
+      # Threat: provenance signed before the founder gate would vouch for a build
+      # nobody approved. Attest here, after approval, over the exact files that
+      # are uploaded next.
+      - name: Attest build provenance
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Stage provenance bundle as a release asset
+        # OpenSSF Scorecard's Signed-Releases check inspects release assets and
+        # recognises `.intoto.jsonl` provenance.
+        run: cp "${{ steps.attest.outputs.bundle-path }}" provenance.intoto.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: provenance
+          path: provenance.intoto.jsonl
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
@@ -159,6 +164,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-artifacts
+          path: dist/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: provenance
           path: .
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
