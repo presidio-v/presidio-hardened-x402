@@ -179,17 +179,29 @@ jobs:
           python-version: "3.12"
       - name: Run pip-audit over release extras
         # Every shipped extra except fuzz (Linux-only tooling) and crewai, which is
-        # intentionally empty (see pyproject.toml).
-        run: >
-          uv run
-          --extra audit
-          --extra evidence
-          --extra redis
-          --extra audit-s3
-          --extra langchain
-          --extra prometheus
-          --extra otel
-          --extra schema
-          --extra nlp
-          --extra gate
-          pip-audit --progress-spinner=off --skip-editable
+        # intentionally empty (see pyproject.toml). Ignores only the unexpired entries
+        # in audit-exceptions.txt (SECURITY.md "Active audit waivers"); any other
+        # finding, or an expired entry, fails the job.
+        run: |
+          today=$(date -u +%F)
+          ignore=()
+          while read -r id scope kind expires rest; do
+            case "$id" in ""|"#"*) continue ;; esac
+            if [[ "$expires" < "$today" ]]; then
+              echo "::warning::audit-exceptions.txt: $id expired on $expires and is no longer ignored"
+              continue
+            fi
+            ignore+=(--ignore-vuln "$id")
+          done < audit-exceptions.txt
+          uv run \
+            --extra audit \
+            --extra evidence \
+            --extra redis \
+            --extra audit-s3 \
+            --extra langchain \
+            --extra prometheus \
+            --extra otel \
+            --extra schema \
+            --extra nlp \
+            --extra gate \
+            pip-audit --progress-spinner=off --skip-editable "${ignore[@]}"

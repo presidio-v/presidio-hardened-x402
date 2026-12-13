@@ -149,6 +149,15 @@ countered).
   `langchain`, `prometheus`, `otel`, `schema`) before merge
 - Critical security updates are backported to the current supported version
 
+### Active audit waivers
+
+`audit-exceptions.txt` lists every advisory CI's pip-audit ignores, each with a scope,
+a kind and an expiry; an expired entry fails CI again.
+
+| Advisory | Package | Scope | Kind | Expires | Why |
+|---|---|---|---|---|---|
+| PYSEC-2026-4403, -4405, -4406 | orjson 3.11.8 | `langchain` extra | blocker | 2027-03-13 | Every orjson release through 3.13.0 is affected, so no pin fixes it. orjson arrives only through `langsmith` (a `langchain-core` dependency); `presidio_x402` never imports or calls it. Exposure is LangSmith tracing in the operator's own LangChain process. Remove the entries when orjson publishes a fix. |
+
 ## Supply-Chain Provenance (SLSA Build L3)
 
 Release artefacts for `presidio-hardened-x402` reach **SLSA v1.0 Build Level 3**.
