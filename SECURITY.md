@@ -4,7 +4,8 @@
 
 | Version | Supported |
 |---------|-----------|
-| 0.16.x  | ✓ (latest release; Python 3.11+) |
+| 0.17.x  | ✓ (latest release; Python 3.11+) |
+| 0.16.x  | ✓ |
 | 0.15.x  | ✓ |
 | 0.14.x  | ✓ |
 | 0.13.x  | ✓ (last line supporting Python 3.10) |
