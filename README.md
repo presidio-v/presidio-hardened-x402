@@ -8,6 +8,8 @@
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/presidio-v/presidio-hardened-x402/badge)](https://securityscorecards.dev/viewer/?uri=github.com/presidio-v/presidio-hardened-x402)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/13675/badge)](https://www.bestpractices.dev/projects/13675)
 
+> v0.17.0 — payment integrity: a rejected or cancelled payment refunds its spend exactly once, the payment is recorded before the token leaves the process, and settlements are recorded only for a paid, successful payment on the signed chain. Operator keys are canonical, wallet pins are keyed by CAIP-2 network, audit sinks require verified TLS, and the release workflow verifies the signed tag before building. **Breaking:** SLO triggers need a signed `observed_at` by default; operator keys that can never match, trust-store entries without `alg`, non-`true` MPA webhook votes and plaintext audit-sink endpoints are refused. See CHANGELOG.
+>
 > v0.16.0 — x402 v1 and v2 payment offers are read where the specification puts them (the v2 `PAYMENT-REQUIRED` header, the v1 JSON body) and paid under the matching header; spec amounts are atomic units and unknown assets are refused. The LangChain and CrewAI adapters bind model requests to approved destinations. **Breaking:** an adapter needs a bound (`allowed_origins=`, `client=` or a spending limit), and a client that screens locally in regex mode refuses entities regex cannot detect (`PERSON`, `LOCATION`, ...). See CHANGELOG.
 >
 > v0.15.1 — security patch: payment offers are bound to the requested URL, SLO caps bind the signed amount (`max_amount_usd=`), malformed offer fields fail closed, and the offer's token contract (`asset`) is checked before an offer is priced as USDC and is part of the replay fingerprint. See CHANGELOG.
@@ -450,7 +452,7 @@ and set the image explicitly (the chart refuses to render without `image.tag`):
 ```bash
 helm install x402 ./helm \
   --set image.repository=registry.example.com/presidio-hardened-x402 \
-  --set image.tag=0.16.0 \
+  --set image.tag=0.17.0 \
   --set x402.agentId=my-agent \
   --set serviceMonitor.enabled=true
 ```
@@ -704,6 +706,7 @@ All exceptions are importable from `presidio_x402`.
 | v0.15.0 | **Gate-certificate parents** — `presidio_x402.gate` (`[gate]` extra) verifies ikigov-assess `gate-certificate@1` files; `HardenedX402Client` / `ScreeningPipeline` take `gate_parents` and list the gate in every `payment-decision@1` record's `parents`; expired gates drop out, records keep flowing (#160); opentelemetry 1.45.2 (GHSA-mf5v-w3w3-f6cg) |
 | v0.15.1 | **Security patch** — offers bound to the requested URL; SLO caps bind the signed amount (`max_amount_usd=`); malformed offer fields fail closed; `asset` checked against known USDC contracts and fingerprinted (#166, #171) |
 | v0.16.0 | **x402 v1/v2 offer parsing** — offers read from the v2 `PAYMENT-REQUIRED` header and the v1 JSON body, paid retry under `PAYMENT-SIGNATURE` (v2) or `X-PAYMENT` (v1), atomic amounts, unknown assets refused (#181); adapters bound to approved destinations (#173); regex mode fails closed on undetectable entities (#175); **breaking** for unbound adapters and regex-mode NER entities |
+| v0.17.0 | **Payment integrity** — one refund per rejected payment, `PAYMENT_SIGNED` written before the token leaves, settlements bound to a paid success on the signed chain; canonical operator keys and CAIP-2 wallet pins; MPA webhook votes only as JSON `true`; trust-store `alg` mandatory; TLS-verified audit sinks and log redaction; tag-verified release workflow (#184); **breaking** for unsigned SLO triggers, unmatchable operator keys, `alg`-less trust entries and plaintext sinks |
 | Future | Deferred #23 prompt-injection / agent-bound response scanning threat-model work |
 
 ### Planned direction (next 12 months)
