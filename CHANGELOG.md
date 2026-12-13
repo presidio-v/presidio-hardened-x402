@@ -127,6 +127,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   networks is priced, and that the x402 SDKs are not a runtime dependency (#170).
 - The Helm chart's `appVersion` follows the package and the README roadmap reads in one
   direction (#169); tests hold both.
+- `docs/soc2-reference-architecture.md` no longer claims screening keeps PII from the resource server or the x402 v1 facilitator, presents the Helm sidecar as an observability add-on rather than a production payment control (its `helm install` now sets the required `image.tag`), and replaces the nonexistent `report.generate()` with `summary()` and `save_json()` (#188).
 
 ## [0.16.0] — 2026-12-09
 

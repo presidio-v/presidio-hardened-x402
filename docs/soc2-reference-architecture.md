@@ -23,7 +23,7 @@ deployment patterns for environments subject to these requirements.
 
 ## Architecture Patterns
 
-### Pattern 1 — Library embedded in agent (simplest)
+### Pattern 1 — Library embedded in agent (where the controls run)
 
 ```
 ┌───────────────────────────────────┐
@@ -49,7 +49,7 @@ evidence. Cross-session chain continuity requires persisting the chain key
 
 ---
 
-### Pattern 2 — Kubernetes sidecar (recommended for production)
+### Pattern 2 — Kubernetes health and metrics sidecar (observability only)
 
 ```
 ┌──────────────────────────────────────────────────────┐
@@ -69,13 +69,20 @@ evidence. Cross-session chain continuity requires persisting the chain key
                                       └─────────────┘
 ```
 
-Deploy with the bundled Helm chart:
+The sidecar serves `/health`, `/version` and `/metrics` only. It does not screen
+or block payments and does not read the `x402.*` spending values: PII screening,
+spending limits, replay detection and MPA run in `HardenedX402Client` inside the
+agent container (Pattern 1). Use the sidecar alongside Pattern 1, never instead of it.
+
+No container image is published. Build `docker/Dockerfile`, push it to your
+registry, and set the image explicitly (the chart refuses to render without
+`image.tag`):
 
 ```bash
 helm install x402-sidecar ./helm \
+  --set image.repository=registry.example.com/presidio-hardened-x402 \
+  --set image.tag=0.17.0 \
   --set x402.agentId=my-agent \
-  --set x402.maxPerCallUsd=0.10 \
-  --set x402.dailyLimitUsd=5.00 \
   --set serviceMonitor.enabled=true
 ```
 
@@ -159,10 +166,18 @@ else:
 
 ### Article 5(1)(c) — Data minimisation
 
-`PIIFilter` in `"block"` mode prevents any PII from being transmitted in
-payment metadata. In `"redact"` mode, PII is replaced with entity-type tokens
-(e.g., `<EMAIL_ADDRESS>`) before transmission to the payment server or
-blockchain facilitator.
+`PIIFilter` in `"block"` mode refuses a payment whose metadata carries detected
+PII, so the client signs nothing for it. In `"redact"` mode, detected values are
+replaced with entity-type tokens (e.g., `<EMAIL_ADDRESS>`) in the audit log,
+approval requests and telemetry.
+
+Screening does not keep data from the resource server or, under x402 v1, from
+the facilitator: the request URL has reached the server before the 402 arrives,
+and under v1 screening does not change what the facilitator receives. Under x402 v2, omit the
+optional `resource` echo from the payment payload to keep descriptive fields from
+the facilitator. Detection is bounded too (see the README's "Known detection
+limits"). Base a data-minimisation assessment on these limits, not on the filter
+alone.
 
 **Recommended configuration for GDPR:**
 
@@ -170,7 +185,7 @@ blockchain facilitator.
 client = HardenedX402Client(
     payment_signer=signer,
     pii_mode="nlp",     # full NER for maximum coverage
-    pii_action="block", # never transmit PII, even as metadata
+    pii_action="block", # refuse payments whose metadata carries PII
 )
 ```
 
@@ -183,7 +198,8 @@ reports from JSON-L audit logs:
 from presidio_x402 import ComplianceReport
 
 report = ComplianceReport.from_jsonl("/var/log/x402-audit.jsonl")
-report.generate(output_path="compliance-report-2026-Q2.json")
+print(report.summary())
+report.save_json("compliance-report-2026-Q2.json")
 ```
 
 ---
