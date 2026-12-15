@@ -122,7 +122,7 @@ experiments = [
     # Reference x402 SDK (Coinbase / x402 Foundation), exact-pinned so the
     # end-to-end transmission experiment (experiments/transmission/) measures a
     # fixed protocol implementation. Not used by src/.
-    "x402[evm,httpx]==2.30.0",
+    "x402[evm,httpx]==2.31.0",
     # The reference SDK's own FastAPI middleware serves the mock resource server
     # in-process via httpx.ASGITransport (no sockets). Plain fastapi, not the
     # [standard] bundle x402[fastapi] pulls (uvicorn, CLI, ...), which is unused.
